@@ -40,7 +40,7 @@ GUI 后端只负责弹窗与选择，**真正写引导的是 `grub-install`、`g
 ```bash
 cd universal-boot-repair
 makepkg -s                                        # 生成通用包
-sudo pacman -U universal-boot-repair-0.1.0-2-any.pkg.tar.zst
+sudo pacman -U universal-boot-repair-0.1.0-3-any.pkg.tar.zst
 # 或一步打包并安装：makepkg -si
 ```
 

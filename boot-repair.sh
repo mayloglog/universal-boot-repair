@@ -75,6 +75,9 @@ GUI needs: pacman -S yad  (or zenity).
 EOF
 }
 
+# Preserve original arguments before the parse loop shifts them away, so
+# automatic elevation can re-run this script with the same options.
+ORIG_ARGS=("$@")
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --root)    ROOT="${2:-}"; shift 2 ;;
@@ -135,11 +138,11 @@ if (( EUID != 0 )); then
         if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
             PK_ENV+=("DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
         fi
-        exec pkexec env "${PK_ENV[@]}" "$0" "$@"
+        exec pkexec env "${PK_ENV[@]}" "$0" "${ORIG_ARGS[@]}"
     elif command -v sudo >/dev/null 2>&1; then
-        exec sudo "$0" "$@"
+        exec sudo "$0" "${ORIG_ARGS[@]}"
     elif command -v pkexec >/dev/null 2>&1; then
-        exec pkexec "$0" "$@"
+        exec pkexec "$0" "${ORIG_ARGS[@]}"
     else
         die "root privileges required; re-run with sudo or pkexec"
     fi
