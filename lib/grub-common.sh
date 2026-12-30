@@ -29,13 +29,20 @@ esp_chroot_dir() {
     return 1
 }
 
+# Return the exact device mounted at $target.
+device_of_path() {
+    local target="$1" src
+    src="$(findmnt -n -o SOURCE "$target" 2>/dev/null || true)"
+    [[ -n "$src" ]] || return 1
+    printf '%s\n' "$src"
+}
+
 # Derive the parent disk from a mounted device path.
 # Handles /dev/sda2 -> /dev/sda and /dev/nvme0n1p2 -> /dev/nvme0n1.
 # LVM / LUKS / mdadm devices are intentionally not handled here.
 disk_of_path() {
-    local target="$1" src
-    src="$(findmnt -n -o SOURCE "$target" 2>/dev/null || true)"
-    [[ -n "$src" ]] || return 1
+    local src
+    src="$(device_of_path "$1")" || return 1
     printf '%s\n' "$src" | sed -E 's/p?[0-9]+$//'
 }
 
@@ -115,6 +122,7 @@ install_grub_bios() {
         command -v grub-install >/dev/null || { echo "grub-install missing in target; pacman -S grub" >&2; exit 1; }
         grub-install --target=i386-pc --recheck "$disk"
     ' _ "$disk"
+}
 
 # Regenerate /boot/grub/grub.cfg inside the target system.
 # When prober=1, GRUB_DISABLE_OS_PROBER=false is enabled only for this run and
@@ -146,4 +154,72 @@ rebuild_grub_menu() {
         grub-mkconfig -o /boot/grub/grub.cfg
     ' _ "$prober"
 }
+
+# Append a single menuentry for the mounted target system to an existing
+# grub.cfg. Does NOT run grub-install and does NOT regenerate grub.cfg, so
+# every existing GRUB file and menu line stays byte-for-byte intact.
+#
+# Args: root_mount  grub_cfg_path  root_device  [boot_device]
+#   boot_device is set when /boot is a separate partition.
+# Return codes: 0 = appended (prints backup path), 2 = entry already exists,
+#               1 = error.
+append_boot_entry() {
+    local root="$1" cfg="$2" rootdev="$3" bootdev="${4:-}"
+    local root_uuid boot_uuid prefix kernel initrd base cand os_name title backup
+    [[ -f "$cfg" ]] || { echo "grub.cfg not found: $cfg" >&2; return 1; }
+    [[ -b "$rootdev" ]] || { echo "not a block device: $rootdev" >&2; return 1; }
+
+    root_uuid="$(blkid -p -s UUID -o value "$rootdev" 2>/dev/null || true)"
+    [[ -n "$root_uuid" ]] || root_uuid="$rootdev"
+    if [[ -n "$bootdev" && "$bootdev" != "$rootdev" ]]; then
+        boot_uuid="$(blkid -p -s UUID -o value "$bootdev" 2>/dev/null || true)"
+        [[ -n "$boot_uuid" ]] || boot_uuid="$bootdev"
+        prefix=""
+    else
+        boot_uuid="$root_uuid"
+        prefix="/boot"
+    fi
+
+    if grep -Fq "# >>> boot-repair:root=${root_uuid}" "$cfg"; then
+        return 2
+    fi
+
+    kernel=""
+    for cand in "$root/boot/vmlinuz-linux" "$root/boot/vmlinuz-linux-lts" "$root/boot/vmlinuz-linux-zen"; do
+        if [[ -f "$cand" ]]; then kernel="${cand##*/}"; break; fi
+    done
+    if [[ -z "$kernel" ]]; then
+        while IFS= read -r cand; do
+            if [[ -f "$cand" ]]; then kernel="${cand##*/}"; break; fi
+        done < <(find "$root/boot" -maxdepth 1 -name 'vmlinuz-*' -printf '%p\n' 2>/dev/null | sort -V -r)
+    fi
+    [[ -n "$kernel" ]] || { echo "no vmlinuz-* kernel found in $root/boot" >&2; return 1; }
+
+    base="${kernel#vmlinuz-}"
+    initrd=""
+    for cand in "$root/boot/initramfs-${base}.img" "$root/boot/initrd.img-${base}" "$root/boot/initramfs-linux.img"; do
+        if [[ -f "$cand" ]]; then initrd="${cand##*/}"; break; fi
+    done
+    [[ -n "$initrd" ]] || { echo "no initramfs found for $kernel in $root/boot" >&2; return 1; }
+
+    os_name="$(. "$root/etc/os-release" 2>/dev/null && printf '%s' "${PRETTY_NAME:-${NAME:-Linux}}" || printf 'Linux')"
+    os_name="${os_name//\'/}"
+    title="${os_name} (boot-repair, ${rootdev})"
+
+    backup="${cfg}.boot-repair.bak.$(date +%Y%m%d%H%M%S)"
+    [[ -e "$backup" ]] && backup="${backup}.$$"
+    cp -a "$cfg" "$backup" || return 1
+
+    {
+        printf '\n'
+        printf '# >>> boot-repair:root=%s >>>\n' "$root_uuid"
+        printf "menuentry '%s' --class gnu-linux --class os {\n" "$title"
+        printf '    search --no-floppy --fs-uuid --set=root %s\n' "$boot_uuid"
+        printf '    linux %s/%s root=UUID=%s rw\n' "$prefix" "$kernel" "$root_uuid"
+        printf '    initrd %s/%s\n' "$prefix" "$initrd"
+        printf '}\n'
+        printf '# <<< boot-repair:root=%s <<<\n' "$root_uuid"
+    } >> "$cfg" || return 1
+
+    printf '%s\n' "$backup"
 }

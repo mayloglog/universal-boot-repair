@@ -1,16 +1,17 @@
 #!/bin/bash
-# Partition discovery, interactive selection (yad / zenity / CLI) and
-# mount management for universal-boot-repair.
+# Partition discovery, localized interactive selection (yad / zenity / CLI)
+# and mount management for universal-boot-repair.
 #
 # Outputs (global variables consumed by boot-repair.sh):
-#   SEL_ROOT    device for "/"          (required)
-#   SEL_ESP     device for "/boot/efi"  (optional, FAT32)
-#   SEL_BOOT    device for "/boot"      (optional)
-#   SEL_HOME    device for "/home"      (optional)
-#   SEL_MODE    auto | uefi | bios
-#   SEL_ACTION  install | menu
+#   SEL_ROOT      device for "/"          (required)
+#   SEL_ESP       device for "/boot/efi"  (optional, FAT32)
+#   SEL_BOOT      device for "/boot"      (optional)
+#   SEL_HOME      device for "/home"      (optional)
+#   SEL_MODE      auto | uefi | bios
+#   SEL_ACTION    install | menu | add
+#   SEL_CFG       host | target           (where "add" appends the menuentry)
 #   SEL_OSPROBER  0 | 1
-#   MOUNTED_LIST   array of mount points created by mount_target(), in order
+#   MOUNTED_LIST  array of mount points created by mount_target(), in order
 
 PART_DEVICES=()
 PART_LABELS=()
@@ -22,7 +23,12 @@ SEL_BOOT=""
 SEL_HOME=""
 SEL_MODE="auto"
 SEL_ACTION="install"
+SEL_CFG="host"
 SEL_OSPROBER=1
+
+_UI_LIB_DIR="${LIB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+UBR_SCAN_STATE="${UBR_SCAN_STATE:-/tmp/boot-repair-scan-${UID}.state}"
+export UBR_SCAN_STATE
 
 # Extract one key="value" field from a `lsblk -P` line without eval.
 _lsblk_field() {
@@ -37,7 +43,7 @@ scan_partitions() {
     local line name size fstype label mnt type dev desc
     PART_DEVICES=()
     PART_LABELS=()
-    command -v lsblk >/dev/null || { echo "lsblk missing" >&2; return 1; }
+    command -v lsblk >/dev/null || { echo "$(tr err_lsblk_missing)" >&2; return 1; }
     while IFS= read -r line; do
         name="$(_lsblk_field "$line" NAME)"
         type="$(_lsblk_field "$line" TYPE)"
@@ -56,13 +62,13 @@ scan_partitions() {
         PART_DEVICES+=("$dev")
         PART_LABELS+=("$desc")
     done < <(lsblk -P -o NAME,TYPE,FSTYPE,SIZE,LABEL,MOUNTPOINT 2>/dev/null)
-    (( ${#PART_DEVICES[@]} > 0 )) || { echo "no mountable partitions found" >&2; return 1; }
+    (( ${#PART_DEVICES[@]} > 0 )) || { echo "$(tr err_no_partitions)" >&2; return 1; }
 }
 
 # Map a user-selected description back to its device path.
 _dev_from_desc() {
     local desc="$1" i
-    [[ -n "$desc" && "$desc" != "无" ]] || return 0
+    [[ -n "$desc" && "$desc" != "$(tr none_option)" ]] || return 0
     for ((i = 0; i < ${#PART_LABELS[@]}; i++)); do
         if [[ "${PART_LABELS[$i]}" == "$desc" ]]; then
             printf '%s\n' "${PART_DEVICES[$i]}"
@@ -78,48 +84,70 @@ _dev_from_desc() {
 }
 
 _combo_options() {
-    local out="无"
-    local item
+    local out="$(tr none_option)" item
     for item in "${PART_LABELS[@]}"; do
         out="${out}!${item}"
     done
     printf '%s' "$out"
 }
 
-# yad form: all mount points in one dialog.
-_select_yad() {
-    local opts mode action
-    opts="$(_combo_options)"
-    mode="自动!UEFI!BIOS/Legacy"
-    action="重装 GRUB 引导器并重建菜单!仅重建 GRUB 菜单（补齐引导项）"
-    local out
-    out="$(yad --form --title="通用启动修复器 · Arch" \
-        --text="选择目标系统的分区，然后点击「开始修复」。离线即可工作，无需联网。" \
-        --width=760 --separator="|" \
-        --field="根分区 /:CB:${opts}" \
-        --field="EFI 分区 (FAT32):CB:${opts}" \
-        --field="/boot 分区 (可选):CB:${opts}" \
-        --field="/home 分区 (可选):CB:${opts}" \
-        --field="引导模式:CB:${mode}" \
-        --field="操作:CB:${action}" \
-        --field="扫描其他系统 (os-prober):CHK:TRUE" \
-        --button="取消:1" --button="开始修复:0" 2>/dev/null)" || return 1
+# Read scan button state set by ui-dialogs.sh --scan.
+_apply_scan_state() {
+    local count
+    if [[ -f "$UBR_SCAN_STATE" ]]; then
+        count="$(<"$UBR_SCAN_STATE")"
+        [[ "$count" =~ ^[0-9]+$ ]] || count=0
+        (( count > 0 )) && SEL_OSPROBER=1 || SEL_OSPROBER=0
+    fi
+}
 
-    IFS='|' read -r root esp boot home chosen_mode chosen_action prober <<< "$out"
+# yad form: all mount points and options in one dialog.
+# The Scan and Detailed help fields are BTN fields that open helper dialogs
+# without closing the main form.
+_select_yad() {
+    local opts mode action cfg scan_cmd help_cmd out
+    opts="$(_combo_options)"
+    mode="$(tr mode_auto)!$(tr mode_uefi)!$(tr mode_bios)"
+    action="$(tr action_install)!$(tr action_menu)!$(tr action_add)"
+    cfg="$(tr cfg_host)!$(tr cfg_target)"
+    scan_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --scan --ui yad --lang \"$UBR_LANG\""
+    help_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --help --ui yad --lang \"$UBR_LANG\""
+
+    out="$(yad --form --title="$(tr form_title)" \
+        --text="$(tr intro)" \
+        --width=820 --separator="|" \
+        --field="$(tr field_root):CB:${opts}" \
+        --field="$(tr field_esp):CB:${opts}" \
+        --field="$(tr field_boot):CB:${opts}" \
+        --field="$(tr field_home):CB:${opts}" \
+        --field="$(tr field_mode):CB:${mode}" \
+        --field="$(tr field_action):CB:${action}" \
+        --field="$(tr field_cfg):CB:${cfg}" \
+        --field="$(tr field_scan):BTN:${scan_cmd}" \
+        --field="$(tr field_help):BTN:${help_cmd}" \
+        --button="$(tr btn_cancel):1" --button="$(tr btn_start):0" 2>/dev/null)" || return 1
+
+    local root esp boot home chosen_mode chosen_action chosen_cfg _s _h
+    IFS='|' read -r root esp boot home chosen_mode chosen_action chosen_cfg _s _h <<< "$out"
     SEL_ROOT="$(_dev_from_desc "$root")" || return 1
     SEL_ESP="$(_dev_from_desc "$esp")" || return 1
     SEL_BOOT="$(_dev_from_desc "$boot")" || return 1
     SEL_HOME="$(_dev_from_desc "$home")" || return 1
     case "$chosen_mode" in
-        UEFI*)         SEL_MODE="uefi" ;;
-        BIOS*)         SEL_MODE="bios" ;;
-        *)             SEL_MODE="auto" ;;
+        "$(tr mode_uefi)") SEL_MODE="uefi" ;;
+        "$(tr mode_bios)") SEL_MODE="bios" ;;
+        *)                 SEL_MODE="auto" ;;
     esac
     case "$chosen_action" in
-        *仅重建*)      SEL_ACTION="menu" ;;
-        *)             SEL_ACTION="install" ;;
+        "$(tr action_menu)") SEL_ACTION="menu" ;;
+        "$(tr action_add)")  SEL_ACTION="add" ;;
+        *)                   SEL_ACTION="install" ;;
     esac
-    [[ "$prober" == "TRUE" ]] && SEL_OSPROBER=1 || SEL_OSPROBER=0
+    case "$chosen_cfg" in
+        "$(tr cfg_target)") SEL_CFG="target" ;;
+        *)                  SEL_CFG="host" ;;
+    esac
+    _apply_scan_state
 }
 
 # zenity fallback: one --list prompt per mount point.
@@ -127,36 +155,49 @@ _zenity_pick() {
     local title="$1" required="$2" out
     local -a args=()
     if (( ! required )); then
-        args+=(FALSE "none" "不挂载")
+        args+=(FALSE "none" "$(tr none_option)")
     fi
     local i
     for ((i = 0; i < ${#PART_DEVICES[@]}; i++)); do
         args+=(FALSE "${PART_DEVICES[$i]}" "${PART_LABELS[$i]}")
     done
-    out="$(zenity --list --title="通用启动修复器" --text="$title" \
-        --column="设备" --column="分区信息" --hide-column=1 \
+    out="$(zenity --list --title="$(tr app_name)" --text="$title" \
+        --column="Device" --column="Partition" --hide-column=1 \
         "${args[@]}" 2>/dev/null || true)"
     printf '%s' "$out"
 }
 
 _select_zenity() {
     local out
-    out="$(_zenity_pick "选择根分区 /（必选）" 1)" || return 1
+    out="$(_zenity_pick "$(tr cli_pick_root)" 1)" || return 1
     SEL_ROOT="$out"
-    SEL_ESP="$(_zenity_pick "选择 EFI 分区（FAT32，UEFI 必选；BIOS 可留空）" 0)" || return 1
-    SEL_BOOT="$(_zenity_pick "选择独立的 /boot 分区（可选）" 0)" || return 1
-    SEL_HOME="$(_zenity_pick "选择独立的 /home 分区（可选）" 0)" || return 1
-    out="$(zenity --list --title="通用启动修复器" --text="选择操作" \
-        --column="值" --column="操作" --hide-column=1 \
-        TRUE "install" "重装 GRUB 引导器并重建菜单" \
-        FALSE "menu" "仅重建 GRUB 菜单（补齐引导项）" 2>/dev/null || true)"
+    SEL_ESP="$(_zenity_pick "$(tr cli_pick_esp)" 0)" || return 1
+    SEL_BOOT="$(_zenity_pick "$(tr cli_pick_boot)" 0)" || return 1
+    SEL_HOME="$(_zenity_pick "$(tr cli_pick_home)" 0)" || return 1
+    out="$(zenity --list --title="$(tr app_name)" --text="$(tr field_action)" \
+        --column="Value" --column="Action" --hide-column=1 \
+        TRUE "install" "$(tr action_install)" \
+        FALSE "menu" "$(tr action_menu)" \
+        FALSE "add" "$(tr action_add)" 2>/dev/null || true)"
     SEL_ACTION="${out:-install}"
-    out="$(zenity --list --title="通用启动修复器" --text="选择引导模式" \
-        --column="值" --column="模式" --hide-column=1 \
-        TRUE "auto" "自动" \
-        FALSE "uefi" "UEFI" \
-        FALSE "bios" "BIOS/Legacy" 2>/dev/null || true)"
+    out="$(zenity --list --title="$(tr app_name)" --text="$(tr field_mode)" \
+        --column="Value" --column="Mode" --hide-column=1 \
+        TRUE "auto" "$(tr mode_auto)" \
+        FALSE "uefi" "$(tr mode_uefi)" \
+        FALSE "bios" "$(tr mode_bios)" 2>/dev/null || true)"
     SEL_MODE="${out:-auto}"
+    if [[ "$SEL_ACTION" == "add" ]]; then
+        out="$(zenity --list --title="$(tr app_name)" --text="$(tr field_cfg)" \
+            --column="Value" --column="Target" --hide-column=1 \
+            TRUE "host" "$(tr cfg_host)" \
+            FALSE "target" "$(tr cfg_target)" 2>/dev/null || true)"
+        SEL_CFG="${out:-host}"
+    fi
+    if zenity --question --title="$(tr app_name)" --text="$(tr cli_scan_prompt)" 2>/dev/null; then
+        "$_UI_LIB_DIR/ui-dialogs.sh" --scan --ui zenity --lang "$UBR_LANG" || true
+        _apply_scan_state
+    fi
+    zenity --info --title="$(tr help_title)" --text="$(tr warning_disk_tool)" 2>/dev/null || true
 }
 
 # Plain terminal fallback (SSH / no GUI).
@@ -166,7 +207,7 @@ _cli_pick() {
     for ((i = 0; i < ${#PART_DEVICES[@]}; i++)); do
         printf '  %2d) %s\n' "$((i + 1))" "${PART_LABELS[$i]}" >&2
     done
-    read -r -p "输入编号或设备路径${required:+（必选）}: " ans || true
+    read -r -p "$(tr cli_prompt_num)${required:+$(tr cli_required_mark)}: " ans || true
     if [[ -z "$ans" ]]; then
         if (( required )); then return 1; fi
         printf ''
@@ -181,19 +222,36 @@ _cli_pick() {
 }
 
 _select_cli() {
-    SEL_ROOT="$(_cli_pick "选择根分区 /" 1)" || return 1
-    SEL_ESP="$(_cli_pick "选择 EFI 分区 (FAT32, UEFI 必选)" 0)" || return 1
-    SEL_BOOT="$(_cli_pick "选择 /boot 分区 (可选)" 0)" || return 1
-    SEL_HOME="$(_cli_pick "选择 /home 分区 (可选)" 0)" || return 1
+    SEL_ROOT="$(_cli_pick "$(tr cli_pick_root)" 1)" || return 1
+    SEL_ESP="$(_cli_pick "$(tr cli_pick_esp)" 0)" || return 1
+    SEL_BOOT="$(_cli_pick "$(tr cli_pick_boot)" 0)" || return 1
+    SEL_HOME="$(_cli_pick "$(tr cli_pick_home)" 0)" || return 1
     local ans
-    read -r -p "操作 [1=重装引导器并重建菜单 / 2=仅重建菜单] (默认 1): " ans || true
-    [[ "$ans" == "2" ]] && SEL_ACTION="menu" || SEL_ACTION="install"
-    read -r -p "引导模式 [auto/uefi/bios] (默认 auto): " ans || true
+    echo "$(tr intro)" >&2
+    read -r -p "$(tr cli_action_prompt): " ans || true
+    case "$ans" in
+        2) SEL_ACTION="menu" ;;
+        3) SEL_ACTION="add" ;;
+        *) SEL_ACTION="install" ;;
+    esac
+    read -r -p "$(tr cli_mode_prompt): " ans || true
     case "$ans" in
         uefi|UEFI) SEL_MODE="uefi" ;;
         bios|BIOS) SEL_MODE="bios" ;;
         *)         SEL_MODE="auto" ;;
     esac
+    if [[ "$SEL_ACTION" == "add" ]]; then
+        read -r -p "$(tr cli_cfg_prompt): " ans || true
+        case "$ans" in
+            2) SEL_CFG="target" ;;
+            *) SEL_CFG="host" ;;
+        esac
+    fi
+    read -r -p "$(tr cli_scan_prompt) " ans || true
+    if [[ "$ans" == y || "$ans" == Y || "$ans" == yes || "$ans" == YES ]]; then
+        "$_UI_LIB_DIR/ui-dialogs.sh" --scan --ui cli --lang "$UBR_LANG" || true
+        _apply_scan_state
+    fi
 }
 
 # Main entry: choose UI backend and collect selections.
@@ -206,7 +264,7 @@ select_partitions() {
     else
         _select_cli
     fi || return 1
-    [[ -n "$SEL_ROOT" ]] || { echo "root partition is required" >&2; return 1; }
+    [[ -n "$SEL_ROOT" ]] || { echo "$(tr err_root_required)" >&2; return 1; }
     # If the user picked a FAT32 /boot and left ESP empty, treat /boot as ESP.
     if [[ -z "$SEL_ESP" && -n "$SEL_BOOT" ]]; then
         local ft
@@ -222,10 +280,10 @@ mount_target() {
     MOUNTED_LIST=()
     for dev in "$SEL_ROOT" "$SEL_ESP" "$SEL_BOOT" "$SEL_HOME"; do
         [[ -n "$dev" ]] || continue
-        [[ -b "$dev" ]] || { echo "not a block device: $dev" >&2; return 1; }
+        [[ -b "$dev" ]] || { echo "$(tr err_not_block): $dev" >&2; return 1; }
         cur="$(findmnt -n -o TARGET "$dev" 2>/dev/null || true)"
         if [[ -n "$cur" ]]; then
-            echo "$dev is already mounted at $cur; unmount it before continuing" >&2
+            trf err_already_mounted "$dev" "$cur" >&2
             return 1
         fi
     done
