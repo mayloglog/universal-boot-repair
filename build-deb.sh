@@ -8,7 +8,10 @@ cd "$(dirname "$0")"
 PKG="universal-boot-repair"
 VER="0.1.0"
 REL="5"
-STAGE="build/deb/${PKG}_${VER}-${REL}_all"
+# Stage on a native Linux filesystem: NTFS/FAT mounts ignore chmod, and
+# dpkg-deb requires the DEBIAN directory to be exactly 0755.
+STAGE_BASE="${TMPDIR:-/tmp}/universal-boot-repair-deb"
+STAGE="${STAGE_BASE}/${PKG}_${VER}-${REL}_all"
 OUT="dist/${PKG}_${VER}-${REL}_all.deb"
 
 command -v dpkg-deb >/dev/null || {
@@ -18,7 +21,7 @@ command -v dpkg-deb >/dev/null || {
 [[ -f debian/control ]] || { echo "[build-deb] ERROR: debian/control missing" >&2; exit 1; }
 
 mkdir -p dist
-rm -rf "$STAGE"
+rm -rf "$STAGE_BASE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/share/boot-repair/lib/locale" \
          "$STAGE/usr/share/doc/$PKG"
 
@@ -34,6 +37,10 @@ for f in lib/locale/*.sh; do
 done
 install -m644 README.md "$STAGE/usr/share/doc/$PKG/README.md"
 install -m644 docs/PITFALLS.zh-CN.md "$STAGE/usr/share/doc/$PKG/PITFALLS.zh-CN.md"
+
+# dpkg-deb requires DEBIAN to be exactly 0755; staging on NTFS/FAT may
+# inherit 0777 from the parent directory, so normalize all directories.
+find "$STAGE" -type d -exec chmod 755 {} +
 
 dpkg-deb --root-owner-group --build "$STAGE" "$OUT"
 echo "[build-deb] created: $OUT"
