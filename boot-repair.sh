@@ -2,11 +2,13 @@
 # universal-boot-repair (DRAFT, Arch / Manjaro support first)
 #
 # Reinstall GRUB or complete the GRUB menu for an already-installed
-# Arch/Manjaro system from a Live ISO. Users pick EFI, root, /boot and /home
-# partitions in a GUI (yad, or zenity fallback) or on the terminal; the tool
-# mounts them under a temporary root, chroots in, writes/updates GRUB and
-# unmounts everything on exit.
+# Arch/Manjaro system on another disk. Runs from ANY Linux environment
+# (Live ISO or an installed system): automatically elevates via pkexec/sudo,
+# lets the user pick EFI, root, /boot and /home partitions in a GUI (yad or
+# zenity fallback) or on the terminal, mounts them under a temporary root,
+# chroots in, writes/updates GRUB and unmounts everything on exit.
 #
+# Refuses to touch partitions that the currently running system is using.
 # Does NOT touch mkinitcpio, users, sudoers, network or the package set.
 # GRUB_DISABLE_OS_PROBER is enabled only for one grub-mkconfig run and restored.
 #
@@ -67,7 +69,9 @@ repair GRUB, then unmount everything.
   --dry-run        Print the plan without mounting or writing
   -h, --help       Show this help
 
-Run as root from a booted Live ISO. GUI needs: pacman -S yad  (or zenity).
+Runs from any Linux environment; elevates automatically via pkexec or sudo.
+Refuses to modify the currently running system's own root / boot / ESP.
+GUI needs: pacman -S yad  (or zenity).
 EOF
 }
 
@@ -121,29 +125,101 @@ ui_confirm() {
     fi
 }
 
+# ---------- automatic elevation ----------
+# Allow launching as a normal user from an installed system (not just Live ISO).
+# --help has already exited above, so no password prompt for help.
+if (( EUID != 0 )); then
+    if [[ -n "${DISPLAY:-}" ]] && command -v pkexec >/dev/null 2>&1; then
+        PK_ENV=(DISPLAY="${DISPLAY:-}")
+        if [[ -n "${XAUTHORITY:-}" ]]; then PK_ENV+=("XAUTHORITY=$XAUTHORITY"); fi
+        if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+            PK_ENV+=("DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
+        fi
+        exec pkexec env "${PK_ENV[@]}" "$0" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        exec sudo "$0" "$@"
+    elif command -v pkexec >/dev/null 2>&1; then
+        exec pkexec "$0" "$@"
+    else
+        die "root privileges required; re-run with sudo or pkexec"
+    fi
+fi
+
+# Refuse to repair the very system we are running on.
+guard_running_system() {
+    local dev cur_root cur_boot cur_esp
+    [[ "$ROOT" != "/" ]] || die "禁止把当前运行系统的 / 作为修复目标"
+    cur_root="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+    cur_boot="$(findmnt -n -o SOURCE /boot 2>/dev/null || true)"
+    cur_esp="$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)"
+    for dev in "$SEL_ROOT" "$SEL_ESP" "$SEL_BOOT"; do
+        [[ -n "$dev" ]] || continue
+        if [[ "$dev" == "$cur_root" || "$dev" == "$cur_boot" || "$dev" == "$cur_esp" ]]; then
+            die "拒绝操作：$dev 是当前运行系统正在使用的分区。请只选择另一块硬盘上已挂载的目标系统分区。"
+        fi
+    done
+}
+
+# Set up chroot command: prefer arch-chroot, fall back to chroot + bind mounts
+# so the tool also runs from non-Arch hosts.
+CHROOT_BINDS=()
+setup_chroot_env() {
+    local root="$1"
+    if command -v arch-chroot >/dev/null 2>&1; then
+        CHROOT_CMD=(arch-chroot "$root")
+        return 0
+    fi
+    command -v chroot >/dev/null || { echo "chroot missing" >&2; return 1; }
+    mkdir -p "$root/dev" "$root/proc" "$root/sys" "$root/run"
+    mount --bind /dev "$root/dev" || return 1
+    CHROOT_BINDS+=("$root/dev")
+    mount -t proc proc "$root/proc" || return 1
+    CHROOT_BINDS+=("$root/proc")
+    mount -t sysfs sys "$root/sys" || return 1
+    CHROOT_BINDS+=("$root/sys")
+    mount --bind /run "$root/run" || return 1
+    CHROOT_BINDS+=("$root/run")
+    CHROOT_CMD=(chroot "$root")
+}
+cleanup_chroot_env() {
+    local i
+    for ((i = ${#CHROOT_BINDS[@]} - 1; i >= 0; i--)); do
+        umount "${CHROOT_BINDS[$i]}" 2>/dev/null || true
+    done
+    CHROOT_BINDS=()
+}
+cleanup_all() {
+    cleanup_chroot_env
+    umount_target
+}
+
 # ---------- preflight ----------
-(( EUID == 0 )) || die "must be run as root (from a Live ISO)"
-for tool in arch-chroot findmnt lsblk parted blkid; do
-    command -v "$tool" >/dev/null || die "$tool missing (boot from an arch-mini Live ISO / pacman -S parted)"
+for tool in findmnt lsblk parted blkid; do
+    command -v "$tool" >/dev/null || die "$tool missing (pacman -S util-linux parted)"
 done
+if ! command -v arch-chroot >/dev/null 2>&1 && ! command -v chroot >/dev/null 2>&1; then
+    die "neither arch-chroot nor chroot found"
+fi
 
 if [[ -z "$ROOT" ]]; then
     # Interactive partition picker + mount management
+    select_partitions || die "partition selection failed"
+    guard_running_system
     if (( DRY_RUN )); then
-        select_partitions || die "partition selection failed"
         log "[dry-run] root=$SEL_ROOT esp=${SEL_ESP:-none} boot=${SEL_BOOT:-none} home=${SEL_HOME:-none}"
         log "[dry-run] mode=${OPT_MODE:-$SEL_MODE} action=${OPT_ACTION:-$SEL_ACTION} os-prober=$SEL_OSPROBER"
         exit 0
     fi
-    select_partitions || die "partition selection failed"
     ROOT="$DEFAULT_TARGET"
     mount_target "$ROOT" || die "failed to mount selected partitions"
-    trap umount_target EXIT
+    trap cleanup_all EXIT
 else
     # Caller already mounted the target root; optionally mount extra partitions.
+    [[ "$ROOT" != "/" ]] || die "禁止把当前运行系统的 / 作为修复目标"
     [[ -d "$ROOT" && -f "$ROOT/etc/fstab" && -d "$ROOT/boot" ]] || \
         die "$ROOT does not look like a mounted system (missing etc/fstab or boot)"
     SEL_ROOT="$(disk_of_path "$ROOT" 2>/dev/null || true)"
+    guard_running_system
     if [[ -n "$OPT_BOOT" ]]; then
         mkdir -p "$ROOT/boot"
         mount "$OPT_BOOT" "$ROOT/boot" || die "cannot mount $OPT_BOOT on $ROOT/boot"
@@ -159,7 +235,11 @@ else
         mount "$OPT_HOME" "$ROOT/home" || die "cannot mount $OPT_HOME on $ROOT/home"
         MOUNTED_LIST+=("$ROOT/home")
     fi
-    if (( ${#MOUNTED_LIST[@]} > 0 )); then trap umount_target EXIT; fi
+    trap cleanup_all EXIT
+fi
+
+if (( ! DRY_RUN )); then
+    setup_chroot_env "$ROOT" || die "failed to set up chroot environment"
 fi
 
 MODE="${OPT_MODE:-$SEL_MODE}"
@@ -176,12 +256,12 @@ log "mode: $MODE | action: $ACTION | os-prober: $SEL_OSPROBER"
 if (( DRY_RUN )); then
     if [[ "$ACTION" == install ]]; then
         if [[ "$MODE" == uefi ]]; then
-            log "[dry-run] arch-chroot $ROOT: grub-install --target=x86_64-efi --efi-directory=<ESP> --removable --recheck"
+            log "[dry-run] chroot $ROOT: grub-install --target=x86_64-efi --efi-directory=<ESP> --removable --recheck"
         else
-            log "[dry-run] arch-chroot $ROOT: grub-install --target=i386-pc --recheck <DISK>"
+            log "[dry-run] chroot $ROOT: grub-install --target=i386-pc --recheck <DISK>"
         fi
     fi
-    log "[dry-run] arch-chroot $ROOT: grub-mkconfig -o /boot/grub/grub.cfg"
+    log "[dry-run] chroot $ROOT: grub-mkconfig -o /boot/grub/grub.cfg"
     exit 0
 fi
 
@@ -200,6 +280,10 @@ if [[ "$ACTION" == install ]]; then
         [[ -n "$BOOT_DISK" && -b "$BOOT_DISK" ]] || \
             die "cannot determine BIOS target disk; pass --disk /dev/sdX"
         log "BIOS target disk: $BOOT_DISK"
+        RUNNING_DISK="$(disk_of_path / 2>/dev/null || true)"
+        if [[ -n "$RUNNING_DISK" && "$BOOT_DISK" == "$RUNNING_DISK" ]]; then
+            ui_confirm "目标磁盘 $BOOT_DISK 与当前运行系统同盘，覆盖 MBR 可能影响当前系统启动。确定继续？" || die "cancelled by user"
+        fi
         PTTYPE="$(blkid -p -s PTTYPE -o value "$BOOT_DISK" 2>/dev/null || true)"
         NEED_BIOS_GRUB=0
         if [[ "$PTTYPE" == "gpt" ]] && ! parted -s "$BOOT_DISK" print 2>/dev/null | grep -qi 'bios_grub'; then

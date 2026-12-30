@@ -7,6 +7,10 @@
 #   ROOT  = mount point of the installed system's "/" as seen from the Live ISO
 #   Everything else in this file prints absolute paths *inside* the target
 #   system (e.g. /boot/efi), because those are the paths used inside chroot.
+#
+# CHROOT_CMD is set by setup_chroot_env() in boot-repair.sh to either
+# (arch-chroot "$root") or (chroot "$root") with manual bind mounts.
+CHROOT_CMD=()
 
 # Find the mounted FAT32 EFI System Partition inside $ROOT.
 # Users frequently mount the ESP at /boot/efi (standard) or directly at /boot.
@@ -83,7 +87,8 @@ install_grub_uefi() {
         echo "mount the ESP first, e.g. mount /dev/sda1 ${root}/boot/efi" >&2
         return 1
     }
-    arch-chroot "$root" bash -c '
+    if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
+    "${CHROOT_CMD[@]}" bash -c '
         set -e
         esp="$1"
         command -v grub-install >/dev/null || { echo "grub-install missing in target; pacman -S grub" >&2; exit 1; }
@@ -103,7 +108,8 @@ install_grub_uefi() {
 install_grub_bios() {
     local root="$1" disk="$2"
     [[ -b "$disk" ]] || { echo "not a block device: $disk" >&2; return 1; }
-    arch-chroot "$root" bash -c '
+    if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
+    "${CHROOT_CMD[@]}" bash -c '
         set -e
         disk="$1"
         command -v grub-install >/dev/null || { echo "grub-install missing in target; pacman -S grub" >&2; exit 1; }
@@ -116,7 +122,8 @@ install_grub_bios() {
 # entries can be added to the menu without leaving permanent config edits.
 rebuild_grub_menu() {
     local root="$1" prober="${2:-1}"
-    arch-chroot "$root" bash -c '
+    if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
+    "${CHROOT_CMD[@]}" bash -c '
         set -e
         prober="$1"
         command -v grub-mkconfig >/dev/null || { echo "grub-mkconfig missing in target; pacman -S grub" >&2; exit 1; }

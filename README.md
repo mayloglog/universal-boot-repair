@@ -1,16 +1,19 @@
 # universal-boot-repair
 
-> **通用启动修复器（草稿 DRAFT）**：先从 Arch / Manjaro 端做起，后续再扩展到其他发行版与平台。尚未实机验证，接口与行为可能在后续改动。
+> **通用启动修复器（草稿 DRAFT）**：先从 Arch / Manjaro 端做起，后续再扩展到其他发行版与平台。可从任意 Linux 环境（Live ISO 或已安装系统）运行，尚未实机验证，接口与行为可能在后续改动。
 
 ## 它做什么
 
-在 Live 环境下，**通过图形界面手动选择 EFI 分区、根分区 `/`、独立 `/boot` 与 `/home` 分区**，一键完成以下两种操作之一：
+在本机挂载另一块硬盘上的 Linux 系统后，**通过图形界面手动选择 EFI 分区、根分区 `/`、独立 `/boot` 与 `/home` 分区**，一键完成以下两种操作之一：
 
 1. **重装 GRUB 引导器并重建菜单**：把 GRUB 写回 ESP 或磁盘 MBR，再重建 `grub.cfg`
 2. **仅重建 GRUB 菜单（补齐引导项）**：不覆盖已装好的 EFI 引导文件，只重建 `grub.cfg`，配合 `os-prober` 把 Windows 或其他 Linux 的引导项补进 GRUB 菜单
 
 引导逻辑复用 [arch-mini](https://github.com/mayloglog/arch-mini) 中 `calamares/scripts/calamares-final` 已验证过的 ESP 探测、`bios_grub` 补齐与 `grub-install` 参数。
 
+- 普通用户直接运行即可：有图形会话时通过 `pkexec` 弹密码框提权，否则通过 `sudo` 提权，无需预先手动 `sudo`
+- 宿主环境可以是 Live ISO 或任意已安装的 Linux；优先用 `arch-chroot`，没有时自动降级为 `chroot` + 手动 bind mount
+- 拒绝修改**当前正在运行系统**的 `/`、`/boot`、`/boot/efi` 分区；BIOS 模式下若目标磁盘与当前系统同盘，会额外要求确认
 - 不修改 mkinitcpio、用户权限、sudoers、网络或已安装包
 - `GRUB_DISABLE_OS_PROBER=false` 只在本次 `grub-mkconfig` 期间临时生效，结束后自动恢复 `/etc/default/grub`
 
@@ -37,7 +40,7 @@ GUI 后端只负责弹窗与选择，**真正写引导的是 `grub-install`、`g
 ```bash
 cd universal-boot-repair
 makepkg -s                                        # 生成通用包
-sudo pacman -U universal-boot-repair-0.1.0-1-any.pkg.tar.zst
+sudo pacman -U universal-boot-repair-0.1.0-2-any.pkg.tar.zst
 # 或一步打包并安装：makepkg -si
 ```
 
@@ -50,7 +53,7 @@ sudo pacman -S yad os-prober
 ## 用法
 
 ```bash
-# 直接运行：打开分区选择界面，自动挂载所选分区、修复、退出时自动卸载
+# 直接运行（普通用户即可，自动提权）：打开分区选择界面，自动挂载所选分区、修复、退出时自动卸载
 boot-repair.sh
 
 # 只预览计划，不挂载也不写入
@@ -89,7 +92,7 @@ boot-repair.sh --root /mnt --mode bios --disk /dev/sda
 
 - **仅支持 Arch / Manjaro 目标系统**；不支持 LUKS 解锁、Btrfs 子卷自动发现、LVM、软 RAID、systemd-boot、Windows BCD 修复。
 - 会覆盖 ESP 的 `EFI/BOOT/BOOTX64.EFI` 或目标磁盘 MBR / BIOS Boot Partition，执行前均有确认提示。
-- 请在 Live ISO 中运行，勿对当前正在运行的系统盘操作。
+- 可从任意 Linux 环境运行，但**禁止选择当前运行系统正在使用的 `/`、`/boot`、`/boot/efi` 分区**；请挂载另一块硬盘上的目标系统后再修复。BIOS 模式下若目标磁盘与当前系统同盘，会额外提示确认（覆盖 MBR 可能影响当前系统启动）。
 
 ## 文件结构
 

@@ -6,7 +6,7 @@
 #   sha256sums=('SKIP')
 pkgname=universal-boot-repair
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Universal boot repair helper (Arch/Manjaro support first) with GUI partition picker'
 arch=('any')
 url='https://github.com/mayloglog/universal-boot-repair'
