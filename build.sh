@@ -5,6 +5,7 @@
 #   ./build.sh --arch     # Arch/Manjaro .pkg.tar.zst (via makepkg)
 #   ./build.sh --deb      # Debian/Ubuntu .deb (via dpkg-deb)
 #   ./build.sh --rpm      # Fedora/RHEL .rpm (via rpmbuild)
+#   ./build.sh --appimage # offline-usable .AppImage (requires appimagetool at build time)
 #   ./build.sh --bundle   # portable .tar.zst source bundle + install.sh only
 #   ./build.sh --all      # all native formats + portable bundle
 #
@@ -35,10 +36,11 @@ while [[ $# -gt 0 ]]; do
         --arch)   MODE="arch" ;;
         --deb)    MODE="deb" ;;
         --rpm)    MODE="rpm" ;;
+        --appimage) MODE="appimage" ;;
         --bundle) MODE="bundle" ;;
         --all)    MODE="all" ;;
         -h|--help)
-            sed -n '2,11p' "$0"
+            sed -n '2,12p' "$0"
             exit 0 ;;
         *) echo "[build] ERROR: unknown option: $1" >&2; exit 1 ;;
     esac
@@ -68,6 +70,11 @@ build_rpm() {
     ./fedora/build-rpm.sh
 }
 
+build_appimage() {
+    # Default image is self-extracting and does not need appimagetool or fuse2.
+    ./appimage/build-appimage.sh
+}
+
 build_bundle() {
     local out="$DIST/${PKG}-${VER}-${REL}-any.tar.zst"
     tar --zstd -cf "$out" \
@@ -79,6 +86,8 @@ build_bundle() {
         --exclude='*.pkg.tar.zst' \
         --exclude='*.deb' \
         --exclude='*.rpm' \
+        --exclude='*.AppImage' \
+        --exclude='./appimage/appimagetool*' \
         .
     echo "[build] created: $out"
 }
@@ -88,7 +97,8 @@ case "$MODE" in
     deb)    build_deb ;;
     rpm)    build_rpm ;;
     bundle) build_bundle ;;
-    all)    build_arch; build_deb; build_rpm; build_bundle ;;
+    appimage) build_appimage ;;
+    all)    build_arch; build_deb; build_rpm; build_appimage; build_bundle ;;
     auto)
         case "$HOST" in
             arch)   build_arch; build_bundle ;;

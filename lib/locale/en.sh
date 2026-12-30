@@ -127,6 +127,8 @@ UBR_MSG["confirm_bios"]="Reinstall BIOS GRUB to %s? This overwrites the MBR / BI
 UBR_MSG["confirm_same_disk"]="Target disk %s is the same disk as the running system. Overwriting the MBR may affect the current system's boot. Continue?"
 UBR_MSG["confirm_bios_grub"]="GPT disk %s has no bios_grub partition. Create one in the leading free space? This modifies the partition table."
 UBR_MSG["confirm_add"]="Append a new boot entry for %s to %s? Existing GRUB files and menu entries will be kept; a backup will be created."
+UBR_MSG["warn_running"]="WARNING: targeting the currently running system's own EFI/GRUB; changes take effect on this machine."
+UBR_MSG["confirm_running"]="You selected the currently running system's EFI/GRUB. Modifying it can make this machine unbootable. Back up your ESP and GRUB config first. Continue?"
 
 UBR_MSG["info_install_done"]="GRUB bootloader and boot menu have been repaired. Reboot to verify."
 UBR_MSG["info_menu_done"]="grub.cfg has been rebuilt (EFI/MBR bootloader untouched). Reboot to verify."
@@ -145,10 +147,11 @@ UBR_MSG["usage_options"]="  --root DIR       Use an already-mounted target root 
   --ui BACKEND     auto | yad | zenity | cli
   --lang LANG      UI language: en | zh_CN | zh_TW (default: from system locale)
   --yes            Skip confirmation prompts
+  --allow-running  Allow targeting the running system's own EFI/GRUB (--root /) without the extra warning prompt
   --dry-run        Print the plan without mounting or writing
   -h, --help       Show this help"
 UBR_MSG["usage_footer"]="Runs from any Linux environment; elevates automatically via pkexec or sudo.
-Refuses to modify the currently running system's own root / boot / ESP.
+Can repair the running system's own EFI/GRUB or another disk's target; confirms before touching the running system.
 GUI needs: pacman -S yad  (or zenity)."
 
 UBR_MSG["inline_mode"]="BOOT MODE - Auto: infer from current boot (recommended); UEFI: write EFI/BOOT/BOOTX64.EFI on ESP\nBIOS/Legacy: write MBR (GPT disks need a bios_grub partition, modifying the partition table)."

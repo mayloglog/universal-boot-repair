@@ -33,7 +33,7 @@ sudo findmnt -T /boot/efi      # 当前系统 ESP 挂载点
 ### 安全准则
 
 1. **先点「备份 GRUB/EFI」**，把 `.tar.gz` 存到 ESP 之外（如 `/home` 或 U 盘）。备份包含 ESP 的 `EFI/` 文件、`efibootmgr -v`、BootOrder/Timeout 与 GRUB 配置文件。
-2. 右侧修复表单中不要选当前运行系统的 `/`、`/boot`、`/boot/efi`；程序会拒绝修改。
+2. 右侧修复表单可选当前运行系统的 `/`、`/boot`、`/boot/efi` 来修复本机，但会弹出明确警告并要求再次确认；不熟悉时请只选另一块盘的目标分区。CLI 修复本机可用 `boot-repair --root / --allow-running --action menu|install|add`。
 3. `UEFI` 视图的排序/默认/超时/删除只作用于**当前运行的本机**；`GRUB` 视图作用于「选择 EFI 分区」所选的 ESP。
 4. 所有改动都先暂存，点「更新 GRUB/EFI」才真正写入；点「取消」、关闭窗口或按 Esc 可全部撤销。
 

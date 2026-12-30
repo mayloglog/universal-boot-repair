@@ -19,7 +19,7 @@
 - 普通用户直接运行即可：有图形会话时通过 `pkexec` 弹密码框提权，否则通过 `sudo` 提权，无需预先手动 `sudo`
 - 宿主环境可以是 Live ISO 或任意已安装的 Linux；优先用 `arch-chroot`，没有时自动降级为 `chroot` + 手动 bind mount（Ubuntu/Debian 宿主无需 `arch-chroot`）
 - 按**目标系统** `/etc/os-release` 自动适配：Arch/Manjaro 用 `grub-mkconfig`，Ubuntu/Debian 系优先用 `update-grub`，Fedora/RHEL 系用 `grub2-mkconfig -o /boot/grub2/grub.cfg`；缺包提示、内核/initrd 命名与 Secure Boot 处理均按发行版家族区分
-- 拒绝修改**当前正在运行系统**的 `/`、`/boot`、`/boot/efi` 分区；BIOS 模式下若目标磁盘与当前系统同盘，会额外要求确认
+- 既能修复**当前运行系统自身的 EFI/GRUB**，也能修复其它硬盘上的目标系统：选择本机 `/`、`/boot`、`/boot/efi` 时需额外确认（CLI 可传 `--allow-running` / `--yes`）；BIOS 模式下若目标磁盘与当前系统同盘，会额外要求确认
 - 不修改 mkinitcpio、用户权限、sudoers、网络或已安装包
 - `GRUB_DISABLE_OS_PROBER=false` 只在本次 `grub-mkconfig` 期间临时生效，结束后自动恢复 `/etc/default/grub`
 
@@ -36,7 +36,7 @@
 - **左侧 EFI 已有系统列表框**（BOOTICE 风格、只读）：主窗口采用自绘 GTK3 面板（`lib/gtk-panel.py`，PyGObject），左侧常驻显示自动识别的 EFI 分区中已有启动项，右侧为分区选择与修复表单。表单底部的「查看 EFI 已有系统」按钮可查看任意 EFI 分区的同类只读列表（无 PyGObject 降级到 yad 时同样可用）。可识别 Windows Boot Manager 及 BCD 菜单标题、GRUB、Secure Boot shim、systemd-boot `loader/entries`、`grub.cfg` 菜单项、`EFI/BOOT/BOOTX64.EFI` 及匹配的 `efibootmgr` 固件启动项；选中条目后点「属性详情」可查看启动设备、启动分区、GUID、启动文件、系统路径与备注。全程只读，不会修改 EFI 分区内容
 - **BOOTICE 风格启动顺序工具栏**（全部调用原生命令）：「UEFI / GRUB」两个切换按钮位于左栏顶部标题下方、启动项列表正上方（即红框位置）；底部左侧为缩小后的「↑ / ↓ / 默认 / 删除 / 超时 / 更新 GRUB/EFI」，与右侧修复按钮明显分开，对 UEFI 与 GRUB 两个视图均可用。「↑ / ↓ / 默认 / 删除 / 超时」先暂存更改：UEFI 视图调整固件 BootOrder、标记待删除启动项与固件超时；GRUB 视图调整顶层菜单项顺序、默认启动项、标记待删除启动项与 `GRUB_TIMEOUT`。点击「删除」会弹出确认对话框，提示「需要点击更新GRUB/EFI才生效，点击取消即可恢复。」；待删除项以删除线显示在列表末尾，点击对话框「取消」、主窗口「取消」或按 Esc 均可丢弃暂存并恢复。「更新 GRUB/EFI」通过 `efibootmgr -b <编号> -B`（删除）、`efibootmgr -o`、`efibootmgr -t` 固化暂存的 EFI 更改，调用本机 `update-grub` / `grub-mkconfig` / `grub2-mkconfig` 重建 GRUB 菜单，并把暂存的 GRUB 顺序/默认/超时/删除写入 `/etc/default/grub` 与 `grub.cfg`（以菜单标题作为稳定标识，重排后默认项不会错位）。工具栏操作与视图切换不会丢失右侧表单选择。这些按钮只作用于当前运行的本机系统；非 UEFI 或未安装 `efibootmgr` 时 UEFI 视图会给出明确提示
 - **跨盘 EFI 分区选择与 GRUB 启动项编辑**：左栏顶部红框中的「选择 EFI 分区」按钮可选择任意 FAT/FAT32 EFI 分区（包括其它硬盘上的 ESP），并自动同步右侧表单的「EFI 分区」。GRUB 视图随后解析该 ESP 上的真实 `grub.cfg`（Ubuntu/Debian/Fedora 的 ESP 通常只有 `search.fs_uuid` + `configfile` 跳转存根，会自动跟随到目标根分区的 `/boot/grub/grub.cfg`）。**双击 GRUB 列表中的选项**（yad 降级视图使用「编辑启动项」按钮）弹出详情与编辑窗口，可修改菜单标题、`linux` 行、`initrd` 行及其它菜单语句；保存时回写所选目标的 `grub.cfg` 并自动生成 `.ubr-bak` 备份。上移/下移/默认/超时暂存与「更新 GRUB/EFI」同样作用于所选目标，不会重建本机 GRUB 菜单，也不会改动本机的 `/etc/default/grub` 与 `/boot/grub/grub.cfg`
-- **「备份 GRUB/EFI」/「恢复 GRUB/EFI」按钮**：「备份」弹出文件保存框，可把备份存到硬盘任意位置，生成 `.tar.gz` 压缩包，包含 ESP 的 `EFI/` 引导文件、`efibootmgr -v` 与 BootOrder/Timeout 固件快照、GRUB 配置文件（`/etc/default/grub`、`grub.cfg`、`grubenv` 与固化状态）；「恢复」弹出文件读取框，显示备份摘要并二次确认后写回文件（当前版本先另存为 `.ubr-bak`），用原生 `efibootmgr -c` 重建缺失的 `Boot####` 项，再用 `efibootmgr -o` / `-t` 恢复顺序与超时。恢复过程不调用 `update-grub`，避免还原的 `grub.cfg` 被重建覆盖；两者均遵循「选择 EFI 分区」所选目标
+- **「备份 GRUB/EFI」/「恢复 GRUB/EFI」按钮**：「备份」弹出文件保存框，可把备份存到硬盘任意位置，生成 `.tar.gz` 压缩包，包含 ESP 的 `EFI/` 引导文件、`efibootmgr -v` 与 BootOrder/Timeout 固件快照、GRUB 配置文件（`/etc/default/grub`、`grub.cfg`、`grubenv` 与固化状态）；「恢复」弹出文件读取框，显示备份摘要并二次确认后写回文件（当前版本先另存为 `.ubr-bak`），用原生 `efibootmgr -c` 重建缺失的 `Boot####` 项，再用 `efibootmgr -o` / `-t` 恢复顺序与超时。恢复过程不调用 `update-grub`，避免还原的 `grub.cfg` 被重建覆盖；两者均遵循「选择 EFI 分区」所选目标（仅指文件，NVRAM 固件项属于当前运行的本机，恢复时始终由本机 `efibootmgr` 写入）
 - **「查看详细说明」按钮**：弹出三种操作区别、UEFI/BIOS 细节与警告的完整说明
 - **「启动项写入位置」**：`仅新增启动项` 时可选择写入当前系统的 `grub.cfg`（Arch/Debian 为 `/boot/grub/grub.cfg`、Fedora/RHEL 为 `/boot/grub2/grub.cfg`，可立即引导另一块盘）或目标系统的 `grub.cfg`（保留目标原菜单）
 - 表单自动识别 **新语法 yad（7.x / 15.x，`--field=LABEL:TYPE` + 位置参数默认值）** 与旧版 yad（`:VALUE` 语法），不依赖单一版本号判断
@@ -73,6 +73,7 @@ cd universal-boot-repair
 ./build.sh --arch     # 仅构建 Arch/Manjaro .pkg.tar.zst（makepkg）
 ./build.sh --deb      # 仅构建 Debian/Ubuntu .deb（dpkg-deb，无需 root）
 ./build.sh --rpm      # 仅构建 Fedora/RHEL .rpm（rpmbuild，需 rpm-build）
+./build.sh --appimage # 构建可离线运行的 .AppImage（构建时需 appimagetool）
 ./build.sh --bundle   # 仅构建便携源码 .tar.zst（内含 install.sh，自动装依赖）
 ./build.sh --all      # 构建所有格式
 ```
@@ -83,6 +84,9 @@ cd universal-boot-repair
 | `dist/universal-boot-repair_0.1.0-18_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.1.0-18_all.deb` | `bash util-linux parted yad os-prober grub-common grub2-common` |
 | `dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `bash util-linux parted yad os-prober grub2-tools`（推荐 `grub2-efi-x64`、`shim-x64`、`grub2-pc`、`zenity`、`dosfstools`、`gdisk`） |
 | `dist/universal-boot-repair-0.1.0-18-any.tar.zst` | 解压后 `./install.sh` | 按宿主自动调用 `pacman` / `apt-get` / `dnf` |
+| `dist/universal-boot-repair-0.1.0-18-x86_64.AppImage` | `chmod +x` 后直接运行（免安装、免联网、免 FUSE） | 自解压单文件镜像，自带本工程脚本/语言包/适配层；宿主仍需 `util-linux`、`parted`、`efibootmgr`、`grub*`、`python3-gi`/`yad`/`zenity` 等原生工具来操作真实磁盘与固件 |
+
+默认 `./build.sh --appimage` 生成**自解压单文件镜像**，不需要 `libfuse.so.2` 也不需要 `appimagetool`，可直接拷到无网络的救援环境运行。若需生成标准 AppImage，用 `./appimage/build-appimage.sh --standard`（把 `appimagetool-x86_64.AppImage` 放到 `appimage/` 或设置 `APPIMAGETOOL`）；标准格式运行时依赖 `libfuse.so.2`（Arch：`fuse2`；Debian/Ubuntu：`libfuse2`；Fedora：`fuse-libs`），缺少该库时可用 `APPIMAGE_EXTRACT_AND_RUN=1` 或 `./appimage/run-appimage.sh [AppImage 路径]` 启动。
 
 安装后可在桌面**程序菜单**中搜索「Boot Repair / 启动修复器」直接启动（启动器为 `/usr/share/applications/boot-repair.desktop`，点击后会自动弹密码框提权）。命令行入口为 `/usr/bin/boot-repair`，公用库与语言目录位于 `/usr/share/boot-repair/lib/`，平台适配位于 `/usr/share/boot-repair/{arch,debian,fedora}/`，文档位于 `/usr/share/doc/universal-boot-repair/`。
 
@@ -105,6 +109,9 @@ boot-repair --root /mnt --action add --grub-cfg host
 
 # BIOS / Legacy
 boot-repair --root /mnt --mode bios --disk /dev/sda
+
+# 修复本机自身的 EFI/GRUB（需显式确认，请先备份）
+boot-repair --root / --allow-running --action menu
 ```
 
 常用参数：
@@ -120,6 +127,7 @@ boot-repair --root /mnt --mode bios --disk /dev/sda
 | `--ui auto\|yad\|zenity\|cli` | 强制指定交互后端 |
 | `--lang en\|zh_CN\|zh_TW` | 强制指定界面语言（默认随系统语言） |
 | `--yes` | 跳过确认框 |
+| `--allow-running` | 允许 `--root /` 直接修复本机 EFI/GRUB，跳过额外警告确认 |
 | `--dry-run` | 只打印计划 |
 
 ## UEFI 与 BIOS 的处理细节
@@ -136,7 +144,7 @@ boot-repair --root /mnt --mode bios --disk /dev/sda
 
 - **目标系统支持 Arch / Manjaro、Ubuntu / Debian / Linux Mint 系与 Fedora / RHEL / CentOS / Rocky / AlmaLinux 系**；不支持 LUKS 解锁、Btrfs 子卷自动发现、LVM、软 RAID、systemd-boot、Windows BCD 修复。
 - `install` 会覆盖 ESP 的 `EFI/BOOT/BOOTX64.EFI` 或目标磁盘 MBR / BIOS Boot Partition；`menu` 会重建 `grub.cfg`；`add` 只追加不覆盖（仍会先备份）。执行前均有确认提示。
-- 可从任意 Linux 环境运行，但**禁止选择当前运行系统正在使用的 `/`、`/boot`、`/boot/efi` 分区**；请挂载另一块硬盘上的目标系统后再修复。BIOS 模式下若目标磁盘与当前系统同盘，会额外提示确认（覆盖 MBR 可能影响当前系统启动）。
+- 可从任意 Linux 环境运行。修复**本机**时执行 `boot-repair --root / --allow-running --action menu|install|add`（或在图形界面确认选择本机分区）；修改本机引导失败可能导致无法启动，请务必先备份 ESP 与 GRUB 配置。修复**其它盘**时先挂载目标系统根分区再选择对应分区。BIOS 模式下若目标磁盘与当前系统同盘，会额外提示确认（覆盖 MBR 可能影响当前系统启动）。
 - 操作前请用磁盘检查工具核对分区名称，并备份重要数据。
 
 ## 文件结构
@@ -163,6 +171,7 @@ lib/esp-entry-edit.sh           # yad/zenity 降级路径的 GRUB 启动项编�
 lib/grub-common.sh              # ESP 探测、bios_grub 补齐、GRUB 安装、追加启动项
 build.sh                        # 一键构建入口（自动识别宿主发行版）
 install.sh                      # 便携 .tar.zst 包安装脚本（自动装依赖）
+appimage/build-appimage.sh      # 离线可用 AppImage 打包脚本（AppDir + appimagetool）
 arch/arch-distro.sh             # Arch/Manjaro 适配：pacman 提示、内核命名、grub-mkconfig
 arch/PKGBUILD                   # Arch 包元数据
 debian/debian-distro.sh         # Debian/Ubuntu 适配：apt 提示、内核命名、update-grub、Secure Boot shim

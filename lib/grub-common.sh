@@ -13,6 +13,21 @@
 # UBR_TARGET_FAMILY (arch|debian|fedora) comes from lib/distro.sh and adapts
 # GRUB commands, menu paths and missing-package hints to the target distro.
 CHROOT_CMD=()
+
+# Run a shell snippet in the target system. When ROOT is "/" (repairing the
+# running system itself), execute directly instead of arch-chroot/chroot.
+_run_in_target() {
+    local root="$1" script="$2"
+    shift 2
+    if [[ "$root" == "/" ]]; then
+        CHROOT_CMD=()
+        bash -c "$script" _ "$@"
+    else
+        if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
+        "${CHROOT_CMD[@]}" bash -c "$script" _ "$@"
+    fi
+}
+
 if [[ -z "${UBR_TARGET_FAMILY:-}" ]]; then
     # shellcheck source=distro.sh
     source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/distro.sh"
@@ -108,8 +123,7 @@ install_grub_uefi() {
     sb_script=""
     if (( sb == 1 )); then sb_script="$(ubr_target_secure_boot_script)"; fi
     uefi_script="$(ubr_target_uefi_install_script)"
-    if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
-    "${CHROOT_CMD[@]}" bash -c '
+    _run_in_target "$root" '
         set -e
         esp="$1" sb="$2" hint="$3" sb_script="$4" install_cmd="$5" uefi_script="$6"
         if [[ -n "$uefi_script" ]]; then
@@ -138,8 +152,7 @@ install_grub_bios() {
     [[ -b "$disk" ]] || { echo "not a block device: $disk" >&2; return 1; }
     hint="$(ubr_target_grub_hint)"
     install_cmd="$(ubr_target_grub_install_cmd)"
-    if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
-    "${CHROOT_CMD[@]}" bash -c '
+    _run_in_target "$root" '
         set -e
         disk="$1" hint="$2" install_cmd="$3"
         command -v "$install_cmd" >/dev/null || { echo "$install_cmd missing in target; $hint" >&2; exit 1; }
@@ -159,8 +172,7 @@ rebuild_grub_menu() {
     hint="$(ubr_target_grub_hint)"
     prober_hint="$(ubr_target_prober_hint)"
     menu_cmd="$(ubr_target_menu_cmd)"
-    if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
-    "${CHROOT_CMD[@]}" bash -c '
+    _run_in_target "$root" '
         set -e
         prober="$1" hint="$2" prober_hint="$3" menu_cmd="$4"
         if ! command -v grub2-mkconfig >/dev/null && ! command -v grub-mkconfig >/dev/null && ! command -v update-grub >/dev/null; then

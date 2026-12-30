@@ -273,10 +273,15 @@ _restore_dialog() {
 _efi_commit() {
     local rc=0 result grub_result="" summary target
     target="$(_efi_target_dev)"
-    result="$("$_UI_LIB_DIR/efi-bootmgr.sh" commit 2>&1)" || rc=$?
-    if (( rc != 0 )); then
-        _ui_message "$(tr efi_bm_commit_title)" "$(trf efi_bm_commit_fail "$result")"
-        return 0
+    # While editing another disk's ESP in GRUB view, never commit staged local
+    # NVRAM changes left over from the UEFI view.
+    result=""
+    if [[ "$LEFT_MODE" == "uefi" || -z "$target" ]]; then
+        result="$("$_UI_LIB_DIR/efi-bootmgr.sh" commit 2>&1)" || rc=$?
+        if (( rc != 0 )); then
+            _ui_message "$(tr efi_bm_commit_title)" "$(trf efi_bm_commit_fail "$result")"
+            return 0
+        fi
     fi
     grub_result="$(UBR_ESP_DEV="$target" "$_UI_LIB_DIR/grub-menu.sh" commit 2>&1)" || rc=$?
     if (( rc != 0 )); then
@@ -511,9 +516,9 @@ _select_gtk() {
     _kv btn_help "$(tr btn_help)"
     _kv btn_efi_entries "$(tr btn_efi_entries)"
 
-    _kv cmd_scan "\"$_UI_LIB_DIR/ui-dialogs.sh\" --scan --ui yad --lang \"$UBR_LANG\""
-    _kv cmd_help "\"$_UI_LIB_DIR/ui-dialogs.sh\" --help --ui yad --lang \"$UBR_LANG\""
-    _kv cmd_efi "\"$_UI_LIB_DIR/ui-dialogs.sh\" --efi-list {0} {1} {2} {3} --ui yad --lang \"$UBR_LANG\""
+    _kv cmd_scan "\"$_UI_LIB_DIR/ui-dialogs.sh\" --scan --ui auto --lang \"$UBR_LANG\""
+    _kv cmd_help "\"$_UI_LIB_DIR/ui-dialogs.sh\" --help --ui auto --lang \"$UBR_LANG\""
+    _kv cmd_efi "\"$_UI_LIB_DIR/ui-dialogs.sh\" --efi-list {0} {1} {2} {3} --ui auto --lang \"$UBR_LANG\""
 
     local -a esp_devs=("-") esp_labels=("$(tr efi_pick_reset)")
     local edev edesc _erest
@@ -610,12 +615,12 @@ _select_yad() {
     mode="$(tr mode_auto)!$(tr mode_uefi)!$(tr mode_bios)"
     action="$(tr action_install)!$(tr action_menu)"
     cfg="$(tr cfg_host)!$(tr cfg_target)"
-    scan_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --scan --ui yad --lang \"$UBR_LANG\""
-    help_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --help --ui yad --lang \"$UBR_LANG\""
+    scan_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --scan --ui auto --lang \"$UBR_LANG\""
+    help_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --help --ui auto --lang \"$UBR_LANG\""
     # Pass the first four fields as candidates; ui-dialogs.sh picks the FAT32
     # ESP. The button is placed last so %1..%4 can only ever refer to the four
     # partition combo boxes, regardless of whether yad numbers %N from 0 or 1.
-    efi_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --efi-list '%1' '%2' '%3' '%4' --ui yad --lang \"$UBR_LANG\""
+    efi_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --efi-list '%1' '%2' '%3' '%4' --ui auto --lang \"$UBR_LANG\""
 
     # Field order is fixed; output values arrive in this same order.
     _add_field() { labels+=("$1"); types+=("$2"); defaults+=("$3"); }

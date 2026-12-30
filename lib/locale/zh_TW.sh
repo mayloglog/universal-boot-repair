@@ -126,6 +126,8 @@ UBR_MSG["confirm_bios"]="重裝 BIOS GRUB 到 %s？將覆寫 MBR / BIOS Boot Par
 UBR_MSG["confirm_same_disk"]="目標磁碟 %s 與目前運作系統同顆，覆寫 MBR 可能影響目前系統啟動。確定繼續？"
 UBR_MSG["confirm_bios_grub"]="GPT 磁碟 %s 缺少 bios_grub 分割區，是否在第一分割區前空閒區建立？這會修改分割區表。"
 UBR_MSG["confirm_add"]="為 %s 向 %s 追加新啟動項目？現有 GRUB 與選單項目保持不變，並會先建立備份。"
+UBR_MSG["warn_running"]="警告：目標為目前運作系統自身的 EFI/GRUB，變更將直接作用於本機。"
+UBR_MSG["confirm_running"]="你選擇了目前運作系統自身的 EFI/GRUB。修改失敗可能導致本機無法啟動，請務必先備份 ESP 與 GRUB 設定。確定繼續？"
 
 UBR_MSG["info_install_done"]="GRUB 開機載入器與啟動選單已修復完成，可重新開機驗證。"
 UBR_MSG["info_menu_done"]="已重建 grub.cfg（未覆寫 EFI/MBR 開機檔），可重新開機驗證。"
@@ -144,10 +146,11 @@ UBR_MSG["usage_options"]="  --root DIR       使用已掛載的目標根目錄�
   --ui BACKEND     auto | yad | zenity | cli
   --lang LANG      介面語言：en | zh_CN | zh_TW（預設隨系統語言）
   --yes            略過確認對話框
+  --allow-running  允許直接修復目前運作系統自身的 EFI/GRUB（--root /），略過額外警告確認
   --dry-run        只印出計畫，不掛載也不寫入
   -h, --help       顯示說明"
 UBR_MSG["usage_footer"]="可從任意 Linux 環境執行，自動透過 pkexec 或 sudo 提權。
-禁止修改目前運作系統自身的 /、/boot、/boot/efi 分割區。
+既可修復本機 EFI/GRUB，也可修復其它顆磁碟上的目標系統；操作本機前會額外確認。
 圖形介面需要：pacman -S yad（或 zenity）。"
 
 UBR_MSG["inline_mode"]="開機模式 - 自動：依目前啟動方式推斷（建議）；UEFI：寫入 ESP 的 EFI/BOOT/BOOTX64.EFI\nBIOS/Legacy：寫入磁碟 MBR，GPT 磁碟需 bios_grub 分割區（會修改分割區表）。"

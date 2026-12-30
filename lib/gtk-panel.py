@@ -761,11 +761,15 @@ class BootRepairPanel(Gtk.Window):
     def _on_bm_commit(self, _btn):
         efi = os.path.join(self.lib_dir, "efi-bootmgr.sh")
         grub = os.path.join(self.lib_dir, "grub-menu.sh")
-        rc, out = run_cmd([efi, "commit"])
-        if rc != 0:
-            self._message(self.cfg.get("bm_commit_title", ""),
-                          self.cfg.get("bm_commit_fail", "") % out)
-            return
+        out = ""
+        # While editing another disk's ESP in GRUB view, never commit staged
+        # local NVRAM changes left over from the UEFI view.
+        if self.left_mode == "uefi" or not self.esp_dev:
+            rc, out = run_cmd([efi, "commit"])
+            if rc != 0:
+                self._message(self.cfg.get("bm_commit_title", ""),
+                              self.cfg.get("bm_commit_fail", "") % out)
+                return
         rc2, out2 = run_cmd([grub, "commit"], env=self.esp_env())
         if rc2 != 0:
             self._message(self.cfg.get("bm_commit_title", ""),

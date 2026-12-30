@@ -19,7 +19,7 @@ The boot logic reuses the ESP detection, `bios_grub` fix and `grub-install` argu
 - Runs as a regular user: elevates through a `pkexec` password prompt when a graphical session is available, otherwise via `sudo` — no manual `sudo` needed.
 - The host can be a Live ISO or any installed Linux; `arch-chroot` is preferred, with automatic fallback to `chroot` plus bind mounts (no `arch-chroot` required on Ubuntu/Debian hosts).
 - Adapts automatically to the **target system's** `/etc/os-release`: `grub-mkconfig` for Arch/Manjaro, `update-grub` for Ubuntu/Debian, `grub2-mkconfig -o /boot/grub2/grub.cfg` for Fedora/RHEL; missing-package hints, kernel/initrd naming and Secure Boot handling follow the target family.
-- Refuses to modify the `/`, `/boot` or `/boot/efi` partitions of the **currently running system**; in BIOS mode, an extra confirmation is required if the target disk is the same disk as the running system.
+- Can repair **the currently running system's own EFI/GRUB** or any other disk's target: selecting the local `/`, `/boot` or `/boot/efi` requires an explicit confirmation (or `--allow-running` / `--yes`), and in BIOS mode an extra confirmation is required if the target disk is the same disk as the running system.
 - Does not touch mkinitcpio, user accounts, sudoers, networking or installed packages.
 - `GRUB_DISABLE_OS_PROBER=false` is enabled only for the single `grub-mkconfig` run; `/etc/default/grub` is restored afterwards.
 
@@ -36,7 +36,7 @@ The boot logic reuses the ESP detection, `bios_grub` fix and `grub-install` argu
 - **Left EFI boot entries pane (BOOTICE-style, read-only)**: the main window is a self-drawn GTK3 panel (`lib/gtk-panel.py`, PyGObject) split into a permanent left list of boot entries on the detected EFI partition and the right repair form. The **"Inspect EFI boot entries"** button opens the same read-only inspector for any EFI partition (also the fallback when PyGObject is unavailable). Detected sources include Windows Boot Manager (with BCD menu titles), GRUB, Secure Boot shim, systemd-boot `loader/entries`, `grub.cfg` menu entries, `EFI/BOOT/BOOTX64.EFI` and matching `efibootmgr` NVRAM entries. Select an entry and click **Properties** to see its boot device, boot partition, GUID, boot file, system path and note. Nothing on the EFI partition is modified.
 - **BOOTICE-style boot order toolbar** (native commands only): **UEFI / GRUB** toggle buttons sit in the header of the left pane (directly above the entry list) and switch between local UEFI firmware entries (ordered by BootOrder) and the host `grub.cfg` top-level menu entries, both managed by the same **↑ / ↓ / Default / Delete / Timeout / Update GRUB/EFI** toolbar. The compact toolbar sits at the bottom left, separated from the right-aligned repair buttons. **↑ / ↓ / Default / Delete / Timeout** stage changes first in either view: in UEFI view they reorder the firmware BootOrder, mark entries for deletion and set the firmware timeout; in GRUB view they reorder `grub.cfg` menu blocks, set the default entry, mark entries for deletion and set `GRUB_TIMEOUT`. **Delete** asks for confirmation and warns that staged deletions take effect only after clicking **Update GRUB/EFI**; clicking **Cancel** (in the dialog or the main window, or pressing Escape) restores them. **Update GRUB/EFI** commits staged EFI settings via `efibootmgr -b <num> -B` / `efibootmgr -o` / `efibootmgr -t`, rebuilds the host GRUB menu with `update-grub` / `grub2-mkconfig` / `grub-mkconfig`, and applies staged GRUB order/default/timeout/deletions to `/etc/default/grub` and `grub.cfg` (titles are used as stable identifiers, so reordering never leaves the default pointing at the wrong entry). Right-form selections stay intact across all toolbar actions and view switches. These actions affect the currently running machine only; non-UEFI systems or missing `efibootmgr` produce a clear error for the UEFI view.
 - **Cross-disk EFI partition picker & GRUB entry editor**: the **Select EFI Partition** button in the left header lets you choose any FAT/FAT32 EFI partition, including an ESP on another disk. The GRUB view then resolves that ESP's real `grub.cfg` (following Ubuntu/Debian/Fedora stub `search.fs_uuid` / `configfile` entries to the target root partition when needed) and the right form's EFI field is updated automatically. **Double-click a GRUB entry** (or use **Edit entry** in the yad fallback) to inspect and edit its title, `linux` line, `initrd` line and other menu statements; saving writes back to the selected target's `grub.cfg` with a `.ubr-bak` backup. Staged ↑ / ↓ / Default / Timeout and **Update GRUB/EFI** likewise apply to the chosen target without rebuilding the running system's GRUB menu. The host's `/etc/default/grub` and `grub.cfg` are never touched when editing another disk's ESP.
-- **"Backup GRUB/EFI" / "Restore GRUB/EFI" buttons**: **Backup** opens a file-save dialog and writes a portable `.tar.gz` archive anywhere on disk containing the ESP's `EFI/` boot files, a raw `efibootmgr -v` / BootOrder / Timeout snapshot, and GRUB configuration files (`/etc/default/grub`, `grub.cfg`, `grubenv`, saved state). **Restore** opens a file-open dialog, shows the archive summary in a confirmation dialog, then writes files back after saving current versions as `.ubr-bak`, recreates missing `Boot####` NVRAM entries with `efibootmgr -c`, and reapplies `BootOrder` / `Timeout` via `efibootmgr -o` / `-t`. Restore does not call `update-grub`, so the restored `grub.cfg` is not overwritten. Both respect the EFI partition chosen with **Select EFI Partition**.
+- **"Backup GRUB/EFI" / "Restore GRUB/EFI" buttons**: **Backup** opens a file-save dialog and writes a portable `.tar.gz` archive anywhere on disk containing the ESP's `EFI/` boot files, a raw `efibootmgr -v` / BootOrder / Timeout snapshot, and GRUB configuration files (`/etc/default/grub`, `grub.cfg`, `grubenv`, saved state). **Restore** opens a file-open dialog, shows the archive summary in a confirmation dialog, then writes files back after saving current versions as `.ubr-bak`, recreates missing `Boot####` NVRAM entries with `efibootmgr -c`, and reapplies `BootOrder` / `Timeout` via `efibootmgr -o` / `-t`. Restore does not call `update-grub`, so the restored `grub.cfg` is not overwritten. Both respect the EFI partition chosen with **Select EFI Partition** for files; the `efibootmgr` NVRAM part always applies to the running machine's firmware, since firmware NVRAM cannot belong to another disk.
 - **"View details" button**: opens a full explanation of the three operations, UEFI/BIOS details and warnings.
 - **"Boot entry location"**: for `Add boot entry only`, choose whether to write to the host's `grub.cfg` (`/boot/grub/grub.cfg` on Arch/Debian, `/boot/grub2/grub.cfg` on Fedora/RHEL — lets you boot the other disk immediately) or the target system's `grub.cfg` (keeps the target's original menu).
 - The form auto-detects **new yad syntax** (7.x / 15.x, `--field=LABEL:TYPE` plus positional defaults) and legacy yad (`:VALUE`), without relying on a single version number.
@@ -73,6 +73,7 @@ cd universal-boot-repair
 ./build.sh --arch     # Arch/Manjaro .pkg.tar.zst only (makepkg)
 ./build.sh --deb      # Debian/Ubuntu .deb only (dpkg-deb, no root needed)
 ./build.sh --rpm      # Fedora/RHEL .rpm only (rpmbuild, requires rpm-build)
+./build.sh --appimage # Offline-usable .AppImage (requires appimagetool at build time)
 ./build.sh --bundle   # Portable source .tar.zst only (includes install.sh, installs dependencies)
 ./build.sh --all      # Build all formats
 ```
@@ -83,6 +84,9 @@ cd universal-boot-repair
 | `dist/universal-boot-repair_0.1.0-18_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.1.0-18_all.deb` | `bash util-linux parted yad os-prober grub-common grub2-common` |
 | `dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `bash util-linux parted yad os-prober grub2-tools` (recommends `grub2-efi-x64`, `shim-x64`, `grub2-pc`, `zenity`, `dosfstools`, `gdisk`) |
 | `dist/universal-boot-repair-0.1.0-18-any.tar.zst` | Extract and run `./install.sh` | Calls `pacman` / `apt-get` / `dnf` according to the host |
+| `dist/universal-boot-repair-0.1.0-18-x86_64.AppImage` | `chmod +x` and run directly (no install, no network, no FUSE) | Self-extracting single-file image bundling this project's scripts/locales/adapters; the host still needs native `util-linux`, `parted`, `efibootmgr`, `grub*`, `python3-gi`/`yad`/`zenity` to act on real disks and firmware |
+
+By default `./build.sh --appimage` produces a self-extracting image that does **not** need `libfuse.so.2` or `appimagetool`, so it runs directly on offline rescue systems. For a conventional AppImage built with `appimagetool`, use `./appimage/build-appimage.sh --standard` (place `appimagetool-x86_64.AppImage` in `appimage/` or set `APPIMAGETOOL`); that variant requires `libfuse.so.2` (`fuse2` on Arch, `libfuse2` on Debian/Ubuntu, `fuse-libs` on Fedora), or `APPIMAGE_EXTRACT_AND_RUN=1` / `./appimage/run-appimage.sh` on hosts without it.
 
 After installation, open the desktop **application menu** and search for **"Boot Repair / 启动修复器"** (`/usr/share/applications/boot-repair.desktop`; clicking it prompts for elevation automatically). The CLI entry point is `/usr/bin/boot-repair`, shared libraries and locales are in `/usr/share/boot-repair/lib/`, platform adapters in `/usr/share/boot-repair/{arch,debian,fedora}/`, and documentation in `/usr/share/doc/universal-boot-repair/`.
 
@@ -105,6 +109,9 @@ boot-repair --root /mnt --action add --grub-cfg host
 
 # BIOS / Legacy
 boot-repair --root /mnt --mode bios --disk /dev/sda
+
+# Repair this machine's own EFI/GRUB (explicit opt-in; back up first)
+boot-repair --root / --allow-running --action menu
 ```
 
 Common options:
@@ -120,6 +127,7 @@ Common options:
 | `--ui auto\|yad\|zenity\|cli` | Force the interactive backend |
 | `--lang en\|zh_CN\|zh_TW` | Force the interface language (defaults to the system locale) |
 | `--yes` | Skip confirmation prompts |
+| `--allow-running` | Allow `--root /` to repair the running system's own EFI/GRUB without the extra warning prompt |
 | `--dry-run` | Print the plan only |
 
 ## UEFI and BIOS details
@@ -136,7 +144,7 @@ Common options:
 
 - **Supported target families**: Arch / Manjaro, Ubuntu / Debian / Linux Mint, and Fedora / RHEL / CentOS / Rocky / AlmaLinux. LUKS unlocking, Btrfs subvolume auto-discovery, LVM, soft RAID, systemd-boot and Windows BCD repair are not supported.
 - `install` overwrites `EFI/BOOT/BOOTX64.EFI` on the ESP or the target disk's MBR / BIOS Boot Partition; `menu` rebuilds `grub.cfg`; `add` only appends (with a backup first). All operations ask for confirmation before proceeding.
-- Runs from any Linux environment, but **never choose the `/`, `/boot` or `/boot/efi` partitions used by the currently running system**; mount the target system from another disk first. In BIOS mode, an extra confirmation is shown if the target disk is the same as the running system's disk (overwriting the MBR can break the current boot).
+- Runs from any Linux environment. To repair **the local system**, run `boot-repair --root / --allow-running --action menu|install|add` (or confirm in the GUI); back up the ESP and GRUB config first because a failed repair can make this machine unbootable. To repair **another disk**, mount its root first and choose its partitions. In BIOS mode, an extra confirmation is shown if the target disk is the same as the running system's disk (overwriting the MBR can break the current boot).
 - Verify partition names with a disk utility and back up important data before proceeding.
 
 ## Project layout
@@ -163,6 +171,7 @@ lib/esp-entry-edit.sh             # yad/zenity fallback GRUB entry detail editor
 lib/grub-common.sh                # ESP probing, bios_grub fix, GRUB install, boot entry append
 build.sh                          # One-command build entry point (detects host distro)
 install.sh                        # Portable .tar.zst installer (auto-installs dependencies)
+appimage/build-appimage.sh        # Offline-usable AppImage builder (AppDir + appimagetool)
 arch/arch-distro.sh               # Arch/Manjaro adapter: pacman hints, kernel naming, grub-mkconfig
 arch/PKGBUILD                     # Arch package metadata
 debian/debian-distro.sh           # Debian/Ubuntu adapter: apt hints, kernel naming, update-grub, Secure Boot shim

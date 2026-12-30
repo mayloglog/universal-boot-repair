@@ -122,6 +122,8 @@ git config http.version HTTP/1.1
 
 **解决**：在 `ui-dialogs.sh` 增加 `--lang` 解析并透传给 `i18n.sh`；这类「只有点击才触发」的 helper 必须用真实点击/命令行调用验证，不能只做主脚本语法检查。
 
+**补充（2026-12-30，AppImage / GTK 面板）**：`partition-ui.sh` 生成的 `cmd_help` / `cmd_scan` / `cmd_efi` 硬编码 `--ui yad`，而无 yad 的宿主会走 `gtk-panel.py`（python3-gi），点击后 `ui-dialogs.sh` 执行 `yad ... 2>/dev/null || true` 静默失败。现改为 `--ui auto`，并在 `ui-dialogs.sh` 增加 `yad → zenity → python3-gi(GTK3) → cli` 自动回退（含 GTK 文本弹窗）。实测在 Manjaro（无 yad/zenity）上点「查看详细说明」能弹出中文说明窗口。
+
 ### 11. 扫描状态文件按 UID 区分
 
 **现象**：`ui-dialogs.sh --scan` 写 `/tmp/boot-repair-scan-1000.state`，而提权后的主程序按 `/tmp/boot-repair-scan-0.state` 读取，扫描结果丢失。

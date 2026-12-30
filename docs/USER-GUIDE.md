@@ -33,7 +33,7 @@ An **ESP (EFI System Partition)** is a FAT32 partition, usually 100–512 MiB, f
 ### Safety rules
 
 1. **Click `Backup GRUB/EFI` first** and save the `.tar.gz` somewhere outside the ESP (e.g. `/home` or a USB stick). It captures the ESP's `EFI/` files, `efibootmgr -v`, BootOrder/Timeout and GRUB config files.
-2. Never select the running system's `/`, `/boot` or `/boot/efi` in the right-hand repair form — the tool refuses to modify them.
+2. The right-hand repair form can also target the running system's `/`, `/boot` or `/boot/efi` to repair the local boot loader, but it shows an explicit warning and asks for confirmation; for CLI repair use `boot-repair --root / --allow-running --action menu|install|add`.
 3. `UEFI` tab actions (order, default, timeout, delete) call native `efibootmgr` on the **running machine** only. `GRUB` tab actions apply to the ESP selected with **Select EFI Partition**.
 4. Every staged change is reversible until you click **`Update GRUB/EFI`**. Clicking **`Cancel`**, closing the window or pressing **Esc** discards all staged changes.
 

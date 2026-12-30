@@ -18,7 +18,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Works both from a source checkout (./lib, ./arch, ./debian) and from the
 # installed package (/usr/share/boot-repair/{lib,arch,debian}).
-LIB_DIR="$SCRIPT_DIR/lib"
+# UBR_LIB_DIR / UBR_PLATFORM_DIR let a self-contained AppImage use its bundled
+# scripts even after pkexec/sudo elevation resets most environment variables.
+LIB_DIR="${UBR_LIB_DIR:-$SCRIPT_DIR/lib}"
 if [[ ! -d "$LIB_DIR" ]]; then
     LIB_DIR="/usr/share/boot-repair/lib"
 fi
@@ -27,12 +29,14 @@ if [[ ! -d "$LIB_DIR" ]]; then
     exit 1
 fi
 export LIB_DIR
-if [[ -d "$SCRIPT_DIR/arch" && -d "$SCRIPT_DIR/debian" ]]; then
-    UBR_PLATFORM_DIR="$SCRIPT_DIR"
-elif [[ -d /usr/share/boot-repair/arch && -d /usr/share/boot-repair/debian ]]; then
-    UBR_PLATFORM_DIR="/usr/share/boot-repair"
-else
-    UBR_PLATFORM_DIR=""
+if [[ -z "${UBR_PLATFORM_DIR:-}" ]]; then
+    if [[ -d "$SCRIPT_DIR/arch" && -d "$SCRIPT_DIR/debian" ]]; then
+        UBR_PLATFORM_DIR="$SCRIPT_DIR"
+    elif [[ -d /usr/share/boot-repair/arch && -d /usr/share/boot-repair/debian ]]; then
+        UBR_PLATFORM_DIR="/usr/share/boot-repair"
+    else
+        UBR_PLATFORM_DIR=""
+    fi
 fi
 export UBR_PLATFORM_DIR
 
@@ -65,6 +69,7 @@ OPT_ESP=""
 OPT_BOOT=""
 OPT_HOME=""
 ASSUME_YES=0
+ALLOW_RUNNING=0
 DRY_RUN=0
 UI_BACKEND="auto"
 
@@ -94,6 +99,7 @@ while [[ $# -gt 0 ]]; do
         --ui)      UI_BACKEND="${2:-}"; shift 2 ;;
         --lang)    shift 2 ;;
         --yes)     ASSUME_YES=1; shift ;;
+        --allow-running) ALLOW_RUNNING=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "$(tr err_unknown_opt): $1" ;;
@@ -139,6 +145,8 @@ ui_confirm() {
 # Preserve the detected UI language and display env vars across sudo/pkexec.
 if (( EUID != 0 )); then
     ELEV_ENV=(env "BOOT_REPAIR_LANG=$UBR_LANG")
+    [[ -n "${UBR_LIB_DIR:-}" ]] && ELEV_ENV+=("UBR_LIB_DIR=$UBR_LIB_DIR")
+    [[ -n "${UBR_PLATFORM_DIR:-}" ]] && ELEV_ENV+=("UBR_PLATFORM_DIR=$UBR_PLATFORM_DIR")
     [[ -n "${DISPLAY:-}" ]] && ELEV_ENV+=("DISPLAY=$DISPLAY")
     # pkexec resets HOME to /root, so an empty XAUTHORITY makes root look for
     # /root/.Xauthority and GTK fails with "Authorization required, but no
@@ -170,20 +178,34 @@ if (( EUID != 0 )); then
     fi
 fi
 
-# Refuse to repair the very system we are running on.
+# Warn / confirm before repairing the very system we are running on.
+# The user can target the local EFI/GRUB explicitly; --allow-running skips the
+# extra confirmation (--yes also skips it), and --dry-run never prompts.
 guard_running_system() {
-    local dev cur_root cur_boot cur_esp
-    [[ "$ROOT" != "/" ]] || die "$(tr err_running_root)"
+    local dev hit="" cur_root cur_boot cur_esp
+    local running=0
     cur_root="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
     cur_boot="$(findmnt -n -o SOURCE /boot 2>/dev/null || true)"
     cur_esp="$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)"
+    [[ "$ROOT" == "/" ]] && running=1
     for dev in "$SEL_ROOT" "$SEL_ESP" "$SEL_BOOT"; do
         [[ -n "$dev" ]] || continue
         if [[ "$dev" == "$cur_root" || "$dev" == "$cur_boot" || "$dev" == "$cur_esp" ]]; then
-            trf err_running_dev "$dev" >&2
-            exit 1
+            running=1
+            hit="$dev"
+            break
         fi
     done
+    (( running )) || return 0
+    if (( ALLOW_RUNNING )); then
+        log "$(tr warn_running)"
+        return 0
+    fi
+    (( DRY_RUN )) && { log "$(tr warn_running)"; return 0; }
+    ui_confirm "$(tr confirm_running)" || {
+        trf err_running_dev "${hit:-/}" >&2
+        exit 1
+    }
 }
 
 # Set up chroot command: prefer arch-chroot, fall back to chroot + bind mounts
@@ -227,36 +249,46 @@ done
 if [[ -z "$ROOT" ]]; then
     # Interactive partition picker + mount management
     select_partitions || die "$(tr err_selection_failed)"
+    cur_root_dev="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+    if [[ -n "$cur_root_dev" && -n "$SEL_ROOT" && "$SEL_ROOT" == "$cur_root_dev" ]]; then
+        # The user chose the running system: repair it in place, no mount/chroot.
+        ROOT="/"
+    fi
     guard_running_system
     if (( DRY_RUN )); then
-        log "[dry-run] root=$SEL_ROOT esp=${SEL_ESP:-none} boot=${SEL_BOOT:-none} home=${SEL_HOME:-none}"
+        log "[dry-run] root=${ROOT}/${SEL_ROOT} esp=${SEL_ESP:-none} boot=${SEL_BOOT:-none} home=${SEL_HOME:-none}"
         log "[dry-run] mode=${OPT_MODE:-$SEL_MODE} action=${OPT_ACTION:-$SEL_ACTION} os-prober=$SEL_OSPROBER"
         exit 0
     fi
-    ROOT="$DEFAULT_TARGET"
-    mount_target "$ROOT" || die "$(tr err_mount_failed)"
+    if [[ "$ROOT" != "/" ]]; then
+        ROOT="$DEFAULT_TARGET"
+        mount_target "$ROOT" || die "$(tr err_mount_failed)"
+    fi
     trap cleanup_all EXIT
 else
     # Caller already mounted the target root; optionally mount extra partitions.
-    [[ "$ROOT" != "/" ]] || die "$(tr err_running_root)"
-    [[ -d "$ROOT" && -f "$ROOT/etc/fstab" && -d "$ROOT/boot" ]] || \
-        die "$ROOT does not look like a mounted system (missing etc/fstab or boot)"
+    if [[ "$ROOT" != "/" ]]; then
+        [[ -d "$ROOT" && -f "$ROOT/etc/fstab" && -d "$ROOT/boot" ]] || \
+            die "$ROOT does not look like a mounted system (missing etc/fstab or boot)"
+    fi
     SEL_ROOT="$(device_of_path "$ROOT" 2>/dev/null || true)"
     guard_running_system
-    if [[ -n "$OPT_BOOT" ]]; then
-        mkdir -p "$ROOT/boot"
-        mount "$OPT_BOOT" "$ROOT/boot" || die "cannot mount $OPT_BOOT on $ROOT/boot"
-        MOUNTED_LIST+=("$ROOT/boot")
-    fi
-    if [[ -n "$OPT_ESP" ]]; then
-        mkdir -p "$ROOT/boot/efi"
-        mount "$OPT_ESP" "$ROOT/boot/efi" || die "cannot mount $OPT_ESP on $ROOT/boot/efi"
-        MOUNTED_LIST+=("$ROOT/boot/efi")
-    fi
-    if [[ -n "$OPT_HOME" ]]; then
-        mkdir -p "$ROOT/home"
-        mount "$OPT_HOME" "$ROOT/home" || die "cannot mount $OPT_HOME on $ROOT/home"
-        MOUNTED_LIST+=("$ROOT/home")
+    if [[ "$ROOT" != "/" ]]; then
+        if [[ -n "$OPT_BOOT" ]]; then
+            mkdir -p "$ROOT/boot"
+            mount "$OPT_BOOT" "$ROOT/boot" || die "cannot mount $OPT_BOOT on $ROOT/boot"
+            MOUNTED_LIST+=("$ROOT/boot")
+        fi
+        if [[ -n "$OPT_ESP" ]]; then
+            mkdir -p "$ROOT/boot/efi"
+            mount "$OPT_ESP" "$ROOT/boot/efi" || die "cannot mount $OPT_ESP on $ROOT/boot/efi"
+            MOUNTED_LIST+=("$ROOT/boot/efi")
+        fi
+        if [[ -n "$OPT_HOME" ]]; then
+            mkdir -p "$ROOT/home"
+            mount "$OPT_HOME" "$ROOT/home" || die "cannot mount $OPT_HOME on $ROOT/home"
+            MOUNTED_LIST+=("$ROOT/home")
+        fi
     fi
     trap cleanup_all EXIT
 fi
@@ -280,7 +312,7 @@ log "$(tr log_mode): $MODE | action: $ACTION | os-prober: $SEL_OSPROBER"
 if [[ "$ACTION" == add ]]; then
     case "${OPT_CFG:-$SEL_CFG}" in
         host|"")   GRUB_CFG="$(ubr_host_grub_cfg)" ;;
-        target)    GRUB_CFG="$ROOT$(ubr_target_grub_cfg_path)" ;;
+        target)    GRUB_CFG="${ROOT%/}$(ubr_target_grub_cfg_path)" ;;
         /*)        GRUB_CFG="${OPT_CFG:-$SEL_CFG}" ;;
         *)         die "$(tr err_invalid_cfg): $OPT_CFG" ;;
     esac
@@ -311,7 +343,7 @@ if [[ "$ACTION" == add ]]; then
 fi
 
 # ---------- actions: install / menu ----------
-if (( ! DRY_RUN )); then
+if (( ! DRY_RUN )) && [[ "$ROOT" != "/" ]]; then
     setup_chroot_env "$ROOT" || die "failed to set up chroot environment"
 fi
 

@@ -39,32 +39,87 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ "$UI" == auto ]]; then
-    if [[ -n "${DISPLAY:-}" ]] && command -v yad >/dev/null 2>&1; then UI="yad"
-    elif [[ -n "${DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then UI="zenity"
-    else UI="cli"
+# Resolve the actual dialog backend. A caller (e.g. the GTK panel) may pass
+# --ui yad even on hosts where yad is not installed; fall back to zenity,
+# python3-gi (Gtk3), or plain text instead of silently doing nothing.
+pick_ui() {
+    local want="$1"
+    if [[ -n "${DISPLAY:-}" ]]; then
+        if [[ "$want" == "yad" ]] && command -v yad >/dev/null 2>&1; then echo yad; return; fi
+        if [[ "$want" == "zenity" ]] && command -v zenity >/dev/null 2>&1; then echo zenity; return; fi
+        if command -v yad >/dev/null 2>&1; then echo yad; return; fi
+        if command -v zenity >/dev/null 2>&1; then echo zenity; return; fi
+        if command -v python3 >/dev/null 2>&1 && \
+           python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' >/dev/null 2>&1
+        then
+            echo gtk; return
+        fi
     fi
-fi
+    echo cli
+}
+UI="$(pick_ui "$UI")"
 
 STATE_FILE="${UBR_SCAN_STATE:-/tmp/boot-repair-scan-${UID}.state}"
 
+gtk_text_dialog() {
+    local title="$1" text="$2" close_label="$3"
+    python3 - "$title" "$text" "$close_label" <<'PY'
+import sys
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+except Exception as exc:
+    print(f"[ui-dialogs] GTK dialog unavailable: {exc}", file=sys.stderr)
+    sys.exit(1)
+title, text, close_label = sys.argv[1], sys.argv[2], sys.argv[3]
+win = Gtk.Window(title=title)
+win.set_default_size(760, 480)
+win.set_border_width(8)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+sw = Gtk.ScrolledWindow()
+sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+tv = Gtk.TextView()
+tv.set_editable(False)
+tv.set_cursor_visible(False)
+tv.set_wrap_mode(Gtk.WrapMode.WORD)
+tv.get_buffer().set_text(text)
+sw.add(tv)
+box.pack_start(sw, True, True, 0)
+btn = Gtk.Button(label=close_label or "Close")
+btn.connect("clicked", lambda _b: win.destroy())
+box.pack_start(btn, False, False, 0)
+win.add(box)
+win.connect("destroy", Gtk.main_quit)
+win.show_all()
+Gtk.main()
+PY
+}
+
 show_text() {
     local title="$1" text="$2" file
-    file="$(mktemp)"
-    printf '%s\n' "$text" > "$file"
     case "$UI" in
-        yad)    yad --text-info --title="$title" --filename="$file" \
-                    --width=760 --height=480 --button="$(tr btn_cancel):0" 2>/dev/null || true ;;
-        zenity) zenity --text-info --title="$title" --filename="$file" \
-                    --width=760 --height=480 2>/dev/null || true ;;
-        *)      printf '%s\n' "$text" ;;
+        gtk)    gtk_text_dialog "$title" "$text" "$(tr btn_close)"; return ;;
+        yad|zenity)
+                file="$(mktemp)"
+                printf '%s\n' "$text" > "$file"
+                if [[ "$UI" == "yad" ]]; then
+                    yad --text-info --title="$title" --filename="$file" \
+                        --width=760 --height=480 --button="$(tr btn_cancel):0" 2>/dev/null || true
+                else
+                    zenity --text-info --title="$title" --filename="$file" \
+                        --width=760 --height=480 2>/dev/null || true
+                fi
+                rm -f "$file"
+                return ;;
     esac
-    rm -f "$file"
+    printf '%s\n' "$text"
 }
 
 show_message() {
     local title="$1" text="$2"
     case "$UI" in
+        gtk)    gtk_text_dialog "$title" "$text" "$(tr btn_close)" ;;
         yad)    yad --info --title="$title" --text="$text" --width=560 2>/dev/null || true ;;
         zenity) zenity --info --title="$title" --text="$text" --width=560 2>/dev/null || true ;;
         *)      printf '%s\n' "$text" ;;
@@ -162,12 +217,16 @@ if [[ "$ACTION" == "efi-list" ]]; then
         exit 0
     fi
 
-    if [[ "$UI" == "cli" ]]; then
-        printf '%s\n' "$part_summary"
+    if [[ "$UI" == "cli" || "$UI" == "gtk" ]]; then
+        details="$part_summary"
         for ((i = 0; i < ${#TITLES[@]}; i++)); do
-            printf '\n[%d] %s\n' "$((i + 1))" "${TITLES[$i]}"
-            props_text "$i"
+            details+=$'\n\n'"[ $((i + 1)) ] ${TITLES[$i]}"$'\n'"$(props_text "$i")"
         done
+        if [[ "$UI" == "gtk" ]]; then
+            show_text "$(tr efi_title)" "$details"
+        else
+            printf '%s\n' "$details"
+        fi
         exit 0
     fi
 
