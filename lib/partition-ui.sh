@@ -101,11 +101,22 @@ _apply_scan_state() {
     fi
 }
 
-# yad major version (15.0 changed --field to LABEL[:TYPE] with positional defaults).
-_yad_major() {
-    local v
+# Detect yad --field syntax. New yad (7.x / 15.x) uses
+#   --field=LABEL[!TOOLTIP][:TYPE]  with initial values as positional args,
+# while old 0.x uses --field=LABEL:TYPE:VALUE.
+# Prefer capability markers from help/man; fall back to major version.
+_yad_new_syntax() {
+    local text v major
+    text="$(yad --help-form 2>/dev/null; yad --help-all 2>/dev/null)"
+    if grep -q 'LABEL\[!TOOLTIP\]' <<< "$text"; then return 0; fi
+    if command -v man >/dev/null 2>&1; then
+        text="$(man yad 2>/dev/null | col -b 2>/dev/null || true)"
+        if grep -q 'LABEL\[!TOOLTIP\]\[:TYPE\]' <<< "$text"; then return 0; fi
+        if grep -q 'LABEL\[:TYPE\]\[:VALUE\]' <<< "$text"; then return 1; fi
+    fi
     v="$(yad --version 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -1)"
-    printf '%s' "${v:-0}"
+    major="${v:-0}"
+    (( major >= 7 ))
 }
 
 # Turn a catalog line (with literal \n break points) into an inline LBL text.
@@ -120,7 +131,7 @@ _inline_label() {
 # FBTN buttons for the green-box items, and two action buttons at the bottom.
 # Supports both yad >= 15 (positional defaults) and older yad (:VALUE syntax).
 _select_yad() {
-    local opts mode action cfg scan_cmd help_cmd out rc=0 major
+    local opts mode action cfg scan_cmd help_cmd out rc=0 new_syntax=0
     local -a labels=() types=() defaults=() args=()
     opts="$(_combo_options)"
     mode="$(tr mode_auto)!$(tr mode_uefi)!$(tr mode_bios)"
@@ -145,12 +156,12 @@ _select_yad() {
     _add_field "$(_inline_label inline_help)"   "LBL" " "
     _add_field "$(tr btn_help)"       "FBTN" "$help_cmd"
 
-    major="$(_yad_major)"
+    _yad_new_syntax && new_syntax=1
     args=(--form --title="$(tr form_title)" --text="$(tr intro)" \
         --width=1000 --separator="|")
     local i
     for ((i = 0; i < ${#labels[@]}; i++)); do
-        if (( major >= 15 )); then
+        if (( new_syntax )); then
             args+=("--field=${labels[$i]}:${types[$i]}")
         elif [[ -n "${types[$i]}" ]]; then
             args+=("--field=${labels[$i]}:${types[$i]}:${defaults[$i]}")
@@ -161,7 +172,7 @@ _select_yad() {
     args+=(--button="$(tr btn_cancel):1" \
            --button="$(tr btn_overwrite):10" \
            --button="$(tr btn_add):11")
-    if (( major >= 15 )); then args+=("${defaults[@]}"); fi
+    if (( new_syntax )); then args+=("${defaults[@]}"); fi
 
     if out="$(yad "${args[@]}" 2>/dev/null)"; then rc=0; else rc=$?; fi
     (( rc == 10 || rc == 11 )) || return 1

@@ -151,3 +151,6 @@ UBR_MSG["inline_help"]="DETAILS AND WARNINGS - Click the button below for full o
 UBR_MSG["btn_overwrite"]="Overwrite repair (select EFI)"
 UBR_MSG["btn_add"]="Add repair (select EFI)"
 UBR_MSG["err_efi_required"]="UEFI mode requires an EFI partition (FAT32). Select one in the EFI partition drop-down above."
+
+UBR_MSG["log_target_distro"]="Target distro: %s (%s)"
+UBR_MSG["warn_secure_boot"]="Secure Boot is enabled on this host. On Ubuntu/Debian targets an unsigned BOOTX64.EFI may be rejected by firmware; a signed shim from the ESP will be used when available."

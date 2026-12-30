@@ -1,19 +1,19 @@
 #!/bin/bash
-# universal-boot-repair (DRAFT, Arch / Manjaro support first)
+# universal-boot-repair
 #
 # Reinstall GRUB, rebuild the GRUB menu, or append a single boot entry for an
-# already-installed Arch/Manjaro system on another disk. Runs from ANY Linux
-# environment (Live ISO or an installed system): automatically elevates via
-# pkexec/sudo, lets the user pick EFI, root, /boot and /home partitions in a
-# localized GUI (yad or zenity fallback) or on the terminal, mounts them under
-# a temporary root, and unmounts everything on exit.
+# already-installed Arch/Manjaro or Ubuntu/Debian-family system on another disk.
+# Runs from ANY Linux environment (Live ISO or an installed system):
+# automatically elevates via pkexec/sudo, lets the user pick EFI, root, /boot
+# and /home partitions in a localized GUI (yad or zenity fallback) or on the
+# terminal, mounts them under a temporary root, and unmounts everything on exit.
 #
 # Refuses to touch partitions that the currently running system is using.
 # Does NOT touch mkinitcpio, users, sudoers, network or the package set.
-# GRUB_DISABLE_OS_PROBER is enabled only for one grub-mkconfig run and restored.
+# GRUB_DISABLE_OS_PROBER is enabled only for one GRUB menu rebuild and restored.
 #
-# Scope of this draft: Arch / Manjaro only. LUKS unlock, Btrfs subvolume
-# discovery, LVM, systemd-boot and Windows BCD repair are not supported yet.
+# Not supported yet: LUKS unlock, Btrfs subvolume discovery, LVM, soft RAID,
+# systemd-boot and Windows BCD repair.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Works both from a source checkout (./lib) and from the installed package
@@ -40,6 +40,8 @@ done
 
 # shellcheck source=lib/i18n.sh
 source "$LIB_DIR/i18n.sh"
+# shellcheck source=lib/distro.sh
+source "$LIB_DIR/distro.sh"
 # shellcheck source=lib/grub-common.sh
 source "$LIB_DIR/grub-common.sh"
 # shellcheck source=lib/partition-ui.sh
@@ -234,6 +236,7 @@ else
     trap cleanup_all EXIT
 fi
 
+ubr_detect_target_distro "$ROOT"
 MODE="${OPT_MODE:-$SEL_MODE}"
 ACTION="${OPT_ACTION:-$SEL_ACTION}"
 [[ "$MODE" == auto || "$MODE" == uefi || "$MODE" == bios ]] || die "$(tr err_invalid_mode): $MODE"
@@ -243,6 +246,7 @@ if [[ "$MODE" == auto ]]; then
 fi
 
 log "$(tr log_target_root): $ROOT"
+log "$(trf log_target_distro "$UBR_TARGET_NAME" "$UBR_TARGET_FAMILY")"
 log "$(tr log_mode): $MODE | action: $ACTION | os-prober: $SEL_OSPROBER"
 
 # ---------- action: add boot entry only ----------
@@ -303,8 +307,15 @@ if [[ "$ACTION" == install ]]; then
             die "$(tr err_no_esp)"
         fi
         log "$(tr log_esp): ${ROOT}${esp} (in target: $esp)"
+        SB=0
+        if ubr_secure_boot_enabled; then
+            SB=1
+            if [[ "$UBR_TARGET_FAMILY" == "debian" ]]; then
+                ui_info "$(tr warn_secure_boot)"
+            fi
+        fi
         ui_confirm "$(trf confirm_uefi "${ROOT}${esp}")" || die "$(tr err_cancelled)"
-        install_grub_uefi "$ROOT"
+        install_grub_uefi "$ROOT" "$SB"
     else
         if [[ -z "$BOOT_DISK" ]]; then
             BOOT_DISK="$(disk_of_path "$ROOT" 2>/dev/null || true)"

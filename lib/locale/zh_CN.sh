@@ -150,3 +150,6 @@ UBR_MSG["inline_help"]="详细说明与警告 - 点击下方按钮查看三种�
 UBR_MSG["btn_overwrite"]="覆盖修复（选择 EFI）"
 UBR_MSG["btn_add"]="新增修复（选择 EFI）"
 UBR_MSG["err_efi_required"]="UEFI 模式需要先选择 EFI 分区（FAT32），请从上方 EFI 分区下拉框中选择。"
+
+UBR_MSG["log_target_distro"]="目标系统：%s（%s）"
+UBR_MSG["warn_secure_boot"]="本机已启用 Secure Boot。Ubuntu/Debian 目标若写入未签名的 BOOTX64.EFI 可能被固件拒绝；如 ESP 上存在已签名 shim 将优先使用。"

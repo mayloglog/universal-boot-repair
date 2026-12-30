@@ -10,7 +10,13 @@
 #
 # CHROOT_CMD is set by setup_chroot_env() in boot-repair.sh to either
 # (arch-chroot "$root") or (chroot "$root") with manual bind mounts.
+# UBR_TARGET_FAMILY (arch|debian) comes from lib/distro.sh and adapts GRUB
+# commands and missing-package hints to the target distribution.
 CHROOT_CMD=()
+if [[ -z "${UBR_TARGET_FAMILY:-}" ]]; then
+    # shellcheck source=distro.sh
+    source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/distro.sh"
+fi
 
 # Find the mounted FAT32 EFI System Partition inside $ROOT.
 # Users frequently mount the ESP at /boot/efi (standard) or directly at /boot.
@@ -87,19 +93,39 @@ ensure_bios_grub() {
 # Install GRUB for UEFI using the removable fallback path.
 # --removable writes EFI/BOOT/BOOTX64.EFI so the disk boots even if the
 # firmware NVRAM entry was cleared or the disk is moved to another machine.
+# Args: root  [secure_boot=0|1]
+# On Debian/Ubuntu targets with Secure Boot enabled, prefer an already-signed
+# shim from the ESP over an unsigned BOOTX64.EFI that the firmware would reject.
 install_grub_uefi() {
-    local root="$1" esp
+    local root="$1" sb="${2:-0}" esp hint
     esp="$(esp_chroot_dir "$root")" || {
         echo "no FAT32 ESP mounted at ${root}/boot/efi or ${root}/boot" >&2
         echo "mount the ESP first, e.g. mount /dev/sda1 ${root}/boot/efi" >&2
         return 1
     }
+    hint="$(ubr_target_grub_hint)"
     if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
     "${CHROOT_CMD[@]}" bash -c '
         set -e
-        esp="$1"
-        command -v grub-install >/dev/null || { echo "grub-install missing in target; pacman -S grub" >&2; exit 1; }
+        esp="$1" sb="$2" family="$3" hint="$4"
+        command -v grub-install >/dev/null || { echo "grub-install missing in target; $hint" >&2; exit 1; }
         grub-install --target=x86_64-efi --efi-directory="$esp" --removable --recheck
+        if [[ "$family" == "debian" && "$sb" == "1" ]]; then
+            shim=""
+            for p in "$esp/EFI/ubuntu/shimx64.efi" "$esp/EFI/debian/shimx64.efi" \
+                     "$esp/EFI/BOOT/shimx64.efi" "/usr/share/shim-signed/shimx64.efi"; do
+                if [[ -f "$p" ]]; then shim="$p"; break; fi
+            done
+            if [[ -n "$shim" ]]; then
+                cp -f "$shim" "$esp/EFI/BOOT/BOOTX64.EFI"
+                if [[ -f /usr/share/grub/x86_64-efi-signed/grubx64.efi.signed ]]; then
+                    cp -f /usr/share/grub/x86_64-efi-signed/grubx64.efi.signed "$esp/EFI/BOOT/grubx64.efi"
+                fi
+                echo "Secure Boot: installed signed shim to $esp/EFI/BOOT/BOOTX64.EFI" >&2
+            else
+                echo "WARNING: Secure Boot is enabled and no signed shim was found; BOOTX64.EFI may be rejected by firmware" >&2
+            fi
+        fi
         if [[ ! -f "$esp/EFI/BOOT/BOOTX64.EFI" && -f "$esp/EFI/BOOT/grubx64.efi" ]]; then
             cp "$esp/EFI/BOOT/grubx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
         fi
@@ -107,34 +133,39 @@ install_grub_uefi() {
             echo "EFI/BOOT/BOOTX64.EFI missing after grub-install" >&2
             exit 1
         }
-    ' _ "$esp"
+    ' _ "$esp" "$sb" "$UBR_TARGET_FAMILY" "$hint"
 }
 
 # Install GRUB for BIOS/Legacy on $disk.
 # Does NOT call ensure_bios_grub automatically; boot-repair.sh asks first.
 install_grub_bios() {
-    local root="$1" disk="$2"
+    local root="$1" disk="$2" hint
     [[ -b "$disk" ]] || { echo "not a block device: $disk" >&2; return 1; }
+    hint="$(ubr_target_grub_hint)"
     if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
     "${CHROOT_CMD[@]}" bash -c '
         set -e
-        disk="$1"
-        command -v grub-install >/dev/null || { echo "grub-install missing in target; pacman -S grub" >&2; exit 1; }
+        disk="$1" hint="$2"
+        command -v grub-install >/dev/null || { echo "grub-install missing in target; $hint" >&2; exit 1; }
         grub-install --target=i386-pc --recheck "$disk"
-    ' _ "$disk"
+    ' _ "$disk" "$hint"
 }
 
 # Regenerate /boot/grub/grub.cfg inside the target system.
+# Debian/Ubuntu family prefers update-grub (grub2-common), which honours
+# /etc/default/grub.d snippets; Arch/Manjaro uses grub-mkconfig directly.
 # When prober=1, GRUB_DISABLE_OS_PROBER=false is enabled only for this run and
 # /etc/default/grub is restored afterwards, so other distributions / Windows
 # entries can be added to the menu without leaving permanent config edits.
 rebuild_grub_menu() {
-    local root="$1" prober="${2:-1}"
+    local root="$1" prober="${2:-1}" hint prober_hint
+    hint="$(ubr_target_grub_hint)"
+    prober_hint="$(ubr_target_prober_hint)"
     if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
     "${CHROOT_CMD[@]}" bash -c '
         set -e
-        prober="$1"
-        command -v grub-mkconfig >/dev/null || { echo "grub-mkconfig missing in target; pacman -S grub" >&2; exit 1; }
+        prober="$1" family="$2" hint="$3" prober_hint="$4"
+        command -v grub-mkconfig >/dev/null || { echo "grub-mkconfig missing in target; $hint" >&2; exit 1; }
         if [[ "$prober" == "1" ]]; then
             if command -v os-prober >/dev/null; then
                 if [[ -f /etc/default/grub ]]; then
@@ -148,11 +179,15 @@ rebuild_grub_menu() {
                     echo "warning: /etc/default/grub missing, os-prober may stay disabled" >&2
                 fi
             else
-                echo "warning: os-prober not installed in target (pacman -S os-prober to detect Windows/other Linux)" >&2
+                echo "warning: os-prober not installed in target ($prober_hint to detect Windows/other Linux)" >&2
             fi
         fi
-        grub-mkconfig -o /boot/grub/grub.cfg
-    ' _ "$prober"
+        if [[ "$family" == "debian" ]] && command -v update-grub >/dev/null; then
+            update-grub
+        else
+            grub-mkconfig -o /boot/grub/grub.cfg
+        fi
+    ' _ "$prober" "$UBR_TARGET_FAMILY" "$hint" "$prober_hint"
 }
 
 # Append a single menuentry for the mounted target system to an existing
@@ -189,15 +224,18 @@ append_boot_entry() {
         if [[ -f "$cand" ]]; then kernel="${cand##*/}"; break; fi
     done
     if [[ -z "$kernel" ]]; then
+        # Ubuntu/Debian: vmlinuz-<ver>-generic; skip signed/backup duplicates.
         while IFS= read -r cand; do
-            if [[ -f "$cand" ]]; then kernel="${cand##*/}"; break; fi
-        done < <(find "$root/boot" -maxdepth 1 -name 'vmlinuz-*' -printf '%p\n' 2>/dev/null | sort -V -r)
+            if [[ -f "$root/boot/$cand" ]]; then kernel="$cand"; break; fi
+        done < <(find "$root/boot" -maxdepth 1 -type f -name 'vmlinuz-*' \
+                    ! -name '*.efi.signed' ! -name '*.old' -printf '%f\n' 2>/dev/null | sort -V -r)
     fi
     [[ -n "$kernel" ]] || { echo "no vmlinuz-* kernel found in $root/boot" >&2; return 1; }
 
     base="${kernel#vmlinuz-}"
     initrd=""
-    for cand in "$root/boot/initramfs-${base}.img" "$root/boot/initrd.img-${base}" "$root/boot/initramfs-linux.img"; do
+    for cand in "$root/boot/initramfs-${base}.img" "$root/boot/initrd.img-${base}" \
+                "$root/boot/initramfs-linux.img" "$root/boot/initrd.img"; do
         if [[ -f "$cand" ]]; then initrd="${cand##*/}"; break; fi
     done
     [[ -n "$initrd" ]] || { echo "no initramfs found for $kernel in $root/boot" >&2; return 1; }
