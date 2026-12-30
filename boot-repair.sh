@@ -19,10 +19,20 @@
 #   boot-repair.sh --dry-run               # print plan without writing
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Works both from a source checkout (./lib) and from the installed package
+# (/usr/share/boot-repair/lib).
+LIB_DIR="$SCRIPT_DIR/lib"
+if [[ ! -d "$LIB_DIR" ]]; then
+    LIB_DIR="/usr/share/boot-repair/lib"
+fi
+if [[ ! -d "$LIB_DIR" ]]; then
+    printf '[boot-repair] ERROR: library directory not found (tried %s and /usr/share/boot-repair/lib)\n' "$SCRIPT_DIR/lib" >&2
+    exit 1
+fi
 # shellcheck source=lib/grub-common.sh
-source "$SCRIPT_DIR/lib/grub-common.sh"
+source "$LIB_DIR/grub-common.sh"
 # shellcheck source=lib/partition-ui.sh
-source "$SCRIPT_DIR/lib/partition-ui.sh"
+source "$LIB_DIR/partition-ui.sh"
 
 DEFAULT_TARGET="/mnt/boot-repair-target"
 ROOT=""

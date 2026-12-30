@@ -30,6 +30,23 @@ pacman -S yad      # 推荐；或 pacman -S zenity
 
 GUI 后端只负责弹窗与选择，**真正写引导的是 `grub-install`、`grub-mkconfig`、`parted`**。
 
+## Arch 安装包（PKGBUILD）
+
+仓库附带 `PKGBUILD`，在 Arch / Manjaro 上从源码目录直接打包，无需联网下载源码：
+
+```bash
+cd universal-boot-repair
+makepkg -s                                        # 生成通用包
+sudo pacman -U universal-boot-repair-0.1.0-1-any.pkg.tar.zst
+# 或一步打包并安装：makepkg -si
+```
+
+安装后的命令为 `/usr/bin/boot-repair`，库文件位于 `/usr/share/boot-repair/lib/`。建议一并安装 GUI 与多系统检测依赖：
+
+```bash
+sudo pacman -S yad os-prober
+```
+
 ## 用法
 
 ```bash
