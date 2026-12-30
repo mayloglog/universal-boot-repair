@@ -1,34 +1,50 @@
-# arch-mini-boot-repair
+# universal-boot-repair
 
-> **草稿（DRAFT）**：从 arch-mini Live ISO 为「已经装好的 Arch / Manjaro 系统」重新安装 GRUB 引导的辅助工具。尚未实机验证，接口与行为可能在后续改动。
+> **通用启动修复器（草稿 DRAFT）**：先从 Arch / Manjaro 端做起，后续再扩展到其他发行版与平台。尚未实机验证，接口与行为可能在后续改动。
 
 ## 它做什么
 
-只做一件事：**给已有系统重写引导并重建 `grub.cfg`**。
+在 Live 环境下，**通过图形界面手动选择 EFI 分区、根分区 `/`、独立 `/boot` 与 `/home` 分区**，一键完成以下两种操作之一：
 
-- 不修改 `/etc/default/grub`、mkinitcpio、用户权限、sudoers、网络或已安装包
-- 不调用 Calamares，不重新解包 rootfs
-- 引导逻辑直接复用 [arch-mini](https://github.com/mayloglog/arch-mini) 中 `calamares/scripts/calamares-final` 已验证过的 ESP 探测、`bios_grub` 补齐与 `grub-install` 参数
+1. **重装 GRUB 引导器并重建菜单**：把 GRUB 写回 ESP 或磁盘 MBR，再重建 `grub.cfg`
+2. **仅重建 GRUB 菜单（补齐引导项）**：不覆盖已装好的 EFI 引导文件，只重建 `grub.cfg`，配合 `os-prober` 把 Windows 或其他 Linux 的引导项补进 GRUB 菜单
 
-## 与 zenity 的关系
+引导逻辑复用 [arch-mini](https://github.com/mayloglog/arch-mini) 中 `calamares/scripts/calamares-final` 已验证过的 ESP 探测、`bios_grub` 补齐与 `grub-install` 参数。
 
-zenity **不是**写引导的工具，只负责图形对话框（选模式、选目标磁盘、确认、报错）。真正的写入由 `grub-install`、`grub-mkconfig`、`parted` 完成。
+- 不修改 mkinitcpio、用户权限、sudoers、网络或已安装包
+- `GRUB_DISABLE_OS_PROBER=false` 只在本次 `grub-mkconfig` 期间临时生效，结束后自动恢复 `/etc/default/grub`
 
-脚本启动时检测 `DISPLAY` 与 `zenity`：可用则显示 GTK 对话框，否则自动降级为终端交互（适合 SSH 排障）。Live 环境默认未装 zenity，如需 GUI 可手动 `pacman -S zenity`。
+## 图形界面与依赖
+
+| 后端 | 触发条件 | 体验 |
+|---|---|---|
+| **yad**（推荐） | `DISPLAY` 存在且已装 `yad` | 单个表单同时选择 EFI / `/` / `/boot` / `/home`、引导模式、操作类型、os-prober 开关 |
+| **zenity** | 无 yad 但有 `zenity` | 分步列表依次选择各分区 |
+| **终端** | 两者都没有（SSH/无头） | 编号列表 + 文本提示，零额外依赖 |
+
+Arch Live ISO 默认未装 GUI 工具，按需安装：
+
+```bash
+pacman -S yad      # 推荐；或 pacman -S zenity
+```
+
+GUI 后端只负责弹窗与选择，**真正写引导的是 `grub-install`、`grub-mkconfig`、`parted`**。
 
 ## 用法
 
-从 arch-mini Live ISO 启动，先手动挂载目标系统（本工具不负责解锁/发现复杂存储布局）：
-
 ```bash
-# UEFI 示例
+# 直接运行：打开分区选择界面，自动挂载所选分区、修复、退出时自动卸载
+boot-repair.sh
+
+# 只预览计划，不挂载也不写入
+boot-repair.sh --dry-run
+
+# 分区已手动挂载好的高级用法
 mount /dev/nvme0n1p2 /mnt
 mount /dev/nvme0n1p1 /mnt/boot/efi     # FAT32 ESP
+boot-repair.sh --root /mnt --mode uefi --action menu
 
-boot-repair.sh --root /mnt --mode uefi
-
-# BIOS / Legacy 示例
-mount /dev/sda2 /mnt
+# BIOS / Legacy
 boot-repair.sh --root /mnt --mode bios --disk /dev/sda
 ```
 
@@ -36,30 +52,34 @@ boot-repair.sh --root /mnt --mode bios --disk /dev/sda
 
 | 参数 | 说明 |
 |---|---|
-| `--root DIR` | 目标系统 `/` 的挂载点，默认 `/mnt` |
-| `--mode uefi\|bios\|auto` | 引导模式，`auto` 按当前 Live 启动方式推断 |
-| `--disk DEV` | BIOS 模式的目标磁盘；省略时由根分区推导或交互选择 |
+| `--root DIR` | 使用已挂载的目标根（跳过分区选择 UI） |
+| `--esp / --boot / --home DEV` | 配合 `--root` 挂载额外分区 |
+| `--mode auto\|uefi\|bios` | 覆盖界面选择的引导模式；`auto` 按当前 Live 启动方式推断 |
+| `--action install\|menu` | `install`=重装引导器+重建菜单；`menu`=仅重建菜单 |
+| `--disk DEV` | BIOS 模式的目标磁盘；省略时由根分区推导 |
+| `--ui auto\|yad\|zenity\|cli` | 强制指定交互后端 |
 | `--yes` | 跳过确认框 |
-| `--dry-run` | 只打印计划，不写入任何内容 |
-| `-h, --help` | 显示帮助 |
+| `--dry-run` | 只打印计划 |
 
 ## UEFI 与 BIOS 的处理细节
 
-- **UEFI**：用 `findmnt -o FSTYPE` 在 `/boot/efi` 和 `/boot` 探测 FAT32 ESP（兼容用户把 ESP 直接挂到 `/boot` 的习惯），执行 `grub-install --target=x86_64-efi --efi-directory=<ESP> --removable --recheck`，并校验 `EFI/BOOT/BOOTX64.EFI` 存在。`--removable` 让系统在 NVRAM 启动项丢失或换机后仍可从固件默认路径启动。
-- **BIOS + GPT**：若缺 `bios_grub` 分区，`grub-install` 会因 blocklists 不可靠而拒绝执行。脚本在用户确认后，用 `parted -m -s <disk> unit s print free` 找首分区前的空闲区创建 1–2 MiB 分区并打上 `bios_grub` 标记，再执行 `grub-install --target=i386-pc --recheck <disk>`。
-- 最后在 chroot 内执行 `grub-mkconfig -o /boot/grub/grub.cfg`。
+- **UEFI**：用 `findmnt -o FSTYPE` 在 `/boot/efi` 和 `/boot` 探测 FAT32 ESP（兼容用户把 ESP 直接挂到 `/boot`），执行 `grub-install --target=x86_64-efi --efi-directory=<ESP> --removable --recheck` 并校验 `EFI/BOOT/BOOTX64.EFI`。`--removable` 保证 NVRAM 启动项丢失或换机后仍可从固件默认路径启动。
+- **BIOS + GPT**：若缺 `bios_grub` 分区，`grub-install` 会因 blocklists 不可靠而拒绝。脚本在用户确认后，用 `parted -m -s <disk> unit s print free` 找首分区前空闲区创建 1–2 MiB 分区并打上 `bios_grub` 标记，再执行 `grub-install --target=i386-pc --recheck <disk>`。
+- **挂载与清理**：按 `/` → `/boot` → `/boot/efi` → `/home` 顺序挂到 `/mnt/boot-repair-target`，退出时逆序卸载；若所选分区已被 Live 挂载到其他位置会提示先卸载，避免冲突。
+- **补齐引导项**：勾选 `os-prober` 时，目标系统需安装 `os-prober`（`pacman -S os-prober`）才能扫出 Windows 与其他 Linux；缺少时会给出警告而不中断。
 
 ## 安全边界（首版）
 
-- **不支持** LUKS 解锁、Btrfs 子卷自动发现、LVM、软 RAID、systemd-boot、Windows BCD 修复；这类布局请先手动挂载根分区与 ESP 到 `--root` 下再运行。
-- 会覆盖目标 ESP 的 `EFI/BOOT/BOOTX64.EFI` 或目标磁盘的 MBR / BIOS Boot Partition，执行前均有确认提示。
-- 仅建议在 arch-mini Live ISO 中运行；请勿对当前正在运行的系统盘执行。
+- **仅支持 Arch / Manjaro 目标系统**；不支持 LUKS 解锁、Btrfs 子卷自动发现、LVM、软 RAID、systemd-boot、Windows BCD 修复。
+- 会覆盖 ESP 的 `EFI/BOOT/BOOTX64.EFI` 或目标磁盘 MBR / BIOS Boot Partition，执行前均有确认提示。
+- 请在 Live ISO 中运行，勿对当前正在运行的系统盘操作。
 
 ## 文件结构
 
 ```
-boot-repair.sh          # 主程序：参数解析、GUI/CLI 交互、流程编排
-lib/grub-common.sh      # ESP 探测、bios_grub 补齐、grub-install 封装
+boot-repair.sh          # 主程序：参数解析、交互后端、流程编排
+lib/partition-ui.sh     # 分区扫描、yad/zenity/CLI 选择、挂载与卸载管理
+lib/grub-common.sh      # ESP 探测、bios_grub 补齐、grub-install / grub-mkconfig 封装
 README.md
 ```
 
@@ -67,4 +87,5 @@ README.md
 
 - 在真实 UEFI 与 BIOS + GPT 虚拟机上验证，并补充失败回滚说明
 - 增加桌面启动器（`.desktop`），方便 Live 桌面用户直接点开
-- 视需求评估是否支持 Btrfs 子卷自动挂载与 systemd-boot
+- 评估 Ubuntu / Fedora 的 GRUB 与 BLS 适配，以及 Windows 侧 BCD 修复器
+- 视需求评估 Btrfs 子卷自动挂载与 systemd-boot

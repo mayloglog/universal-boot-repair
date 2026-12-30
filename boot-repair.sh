@@ -1,35 +1,40 @@
 #!/bin/bash
-# arch-mini-boot-repair (DRAFT)
+# universal-boot-repair (DRAFT, Arch / Manjaro support first)
 #
-# Reinstall GRUB for an already-installed Arch/Manjaro system from an
-# arch-mini Live ISO. Does NOT touch /etc/default/grub, mkinitcpio, users,
-# sudoers, network or the package set: it only writes the bootloader and
-# regenerates grub.cfg.
+# Reinstall GRUB or complete the GRUB menu for an already-installed
+# Arch/Manjaro system from a Live ISO. Users pick EFI, root, /boot and /home
+# partitions in a GUI (yad, or zenity fallback) or on the terminal; the tool
+# mounts them under a temporary root, chroots in, writes/updates GRUB and
+# unmounts everything on exit.
 #
-# GUI: shell + zenity when available; automatically falls back to plain
-# terminal prompts when zenity or DISPLAY is absent (no extra dependency
-# required for headless / SSH sessions).
+# Does NOT touch mkinitcpio, users, sudoers, network or the package set.
+# GRUB_DISABLE_OS_PROBER is enabled only for one grub-mkconfig run and restored.
 #
-# Scope of this draft:
-#   - Supported: UEFI (FAT32 ESP at /boot/efi or /boot) and BIOS/Legacy
-#     (MBR or GPT with bios_grub, created after confirmation).
-#   - Not supported yet: LUKS unlock, Btrfs subvolume discovery, systemd-boot,
-#     Windows BCD repair. Mount the target root (and ESP) manually first.
+# Scope of this draft: Arch / Manjaro only. LUKS unlock, Btrfs subvolume
+# discovery, LVM, systemd-boot and Windows BCD repair are not supported yet.
 #
 # Usage:
-#   boot-repair.sh [--root /mnt] [--mode auto|uefi|bios] [--disk /dev/sdX]
-#                  [--yes] [--dry-run]
+#   boot-repair.sh                         # GUI / CLI partition picker
+#   boot-repair.sh --root /mnt --mode uefi # partitions already mounted
+#   boot-repair.sh --dry-run               # print plan without writing
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/grub-common.sh
 source "$SCRIPT_DIR/lib/grub-common.sh"
+# shellcheck source=lib/partition-ui.sh
+source "$SCRIPT_DIR/lib/partition-ui.sh"
 
-ROOT="/mnt"
-MODE=""
+DEFAULT_TARGET="/mnt/boot-repair-target"
+ROOT=""
+OPT_MODE=""
+OPT_ACTION=""
 BOOT_DISK=""
+OPT_ESP=""
+OPT_BOOT=""
+OPT_HOME=""
 ASSUME_YES=0
 DRY_RUN=0
-HAVE_ZENITY=0
+UI_BACKEND="cli"
 
 log()   { printf '[boot-repair] %s\n' "$*"; }
 die()   { printf '[boot-repair] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -37,25 +42,35 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
-  --root DIR       Mount point of the installed system's / (default: /mnt)
-  --mode MODE      uefi | bios | auto (default: interactive / auto)
-  --disk DEV       Target disk for BIOS mode (default: derived from root)
-  --yes            Skip interactive confirmations
-  --dry-run        Print the planned actions without writing anything
+Default (no --root): open the partition picker, mount selected partitions,
+repair GRUB, then unmount everything.
+
+  --root DIR       Use an already-mounted target root (skips partition picker)
+  --esp DEV        ESP device to mount under --root/boot/efi (with --root)
+  --boot DEV       /boot device to mount under --root/boot (with --root)
+  --home DEV       /home device to mount under --root/home (with --root)
+  --mode MODE      auto | uefi | bios (overrides picker)
+  --action ACTION  install (reinstall GRUB + rebuild menu) | menu (rebuild menu only)
+  --disk DEV       Target disk for BIOS mode (default: derived from root partition)
+  --ui BACKEND     auto | yad | zenity | cli
+  --yes            Skip confirmation prompts
+  --dry-run        Print the plan without mounting or writing
   -h, --help       Show this help
 
-Run from a booted arch-mini Live ISO as root. Mount the installed system
-first, e.g.:
-  mount /dev/nvme0n1p2 /mnt
-  mount /dev/nvme0n1p1 /mnt/boot/efi   # UEFI: FAT32 ESP
+Run as root from a booted Live ISO. GUI needs: pacman -S yad  (or zenity).
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --root)    ROOT="${2:-}"; shift 2 ;;
-        --mode)    MODE="${2:-}"; shift 2 ;;
+        --esp)     OPT_ESP="${2:-}"; shift 2 ;;
+        --boot)    OPT_BOOT="${2:-}"; shift 2 ;;
+        --home)    OPT_HOME="${2:-}"; shift 2 ;;
+        --mode)    OPT_MODE="${2:-}"; shift 2 ;;
+        --action)  OPT_ACTION="${2:-}"; shift 2 ;;
         --disk)    BOOT_DISK="${2:-}"; shift 2 ;;
+        --ui)      UI_BACKEND="${2:-}"; shift 2 ;;
         --yes)     ASSUME_YES=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -63,142 +78,137 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ -n "${DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
-    HAVE_ZENITY=1
-fi
-
-ui_info() {
-    if (( HAVE_ZENITY )); then
-        zenity --info --title="Boot Repair" --text="$*" 2>/dev/null || true
+if [[ "$UI_BACKEND" == auto ]]; then
+    if [[ -n "${DISPLAY:-}" ]] && command -v yad >/dev/null 2>&1; then
+        UI_BACKEND="yad"
+    elif [[ -n "${DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
+        UI_BACKEND="zenity"
     else
-        log "$*"
+        UI_BACKEND="cli"
+    fi
+fi
+[[ "$UI_BACKEND" == yad || "$UI_BACKEND" == zenity || "$UI_BACKEND" == cli ]] || \
+    die "invalid --ui: $UI_BACKEND"
+
+ui_dialog() {
+    local kind="$1" text="$2"
+    if [[ "$UI_BACKEND" == yad || "$UI_BACKEND" == zenity ]]; then
+        "$UI_BACKEND" --"$kind" --title="通用启动修复器" --text="$text" 2>/dev/null || true
+    else
+        log "$text"
     fi
 }
-ui_error() {
-    if (( HAVE_ZENITY )); then
-        zenity --error --title="Boot Repair" --text="$*" 2>/dev/null || true
-    fi
-    printf '[boot-repair] ERROR: %s\n' "$*" >&2
-}
+ui_info()    { ui_dialog info "$*"; }
+ui_error()   { ui_dialog error "$*"; printf '[boot-repair] ERROR: %s\n' "$*" >&2; }
 ui_confirm() {
     if (( ASSUME_YES )); then return 0; fi
-    if (( HAVE_ZENITY )); then
-        zenity --question --title="Boot Repair" --text="$1" 2>/dev/null
+    if [[ "$UI_BACKEND" == yad || "$UI_BACKEND" == zenity ]]; then
+        "$UI_BACKEND" --question --title="通用启动修复器" --text="$1" 2>/dev/null
     else
         local ans
         read -r -p "$1 [y/N] " ans || true
         [[ "$ans" == y || "$ans" == Y || "$ans" == yes || "$ans" == YES ]]
     fi
 }
-ui_choose_mode() {
-    if [[ -n "$MODE" ]]; then
-        [[ "$MODE" == uefi || "$MODE" == bios || "$MODE" == auto ]] || die "invalid --mode: $MODE"
-        printf '%s\n' "$MODE"
-        return 0
-    fi
-    if (( HAVE_ZENITY )); then
-        zenity --list --title="Boot Repair" --text="Select bootloader mode" \
-            --column="Mode" --column="Description" --hide-column=1 \
-            FALSE "uefi" "UEFI (FAT32 ESP)" \
-            FALSE "bios" "BIOS / Legacy (MBR or GPT)" 2>/dev/null || true
-    elif (( ! ASSUME_YES )); then
-        local ans
-        read -r -p "Bootloader mode [uefi/bios] (default: uefi): " ans || true
-        case "$ans" in
-            bios|BIOS) printf 'bios\n' ;;
-            *)         printf 'uefi\n' ;;
-        esac
-    else
-        printf 'uefi\n'
-    fi
-}
-ui_choose_disk() {
-    if [[ -n "$BOOT_DISK" ]]; then
-        printf '%s\n' "$BOOT_DISK"
-        return 0
-    fi
-    local guessed=""
-    guessed="$(disk_of_path "$ROOT" 2>/dev/null || true)"
-    if (( HAVE_ZENITY )); then
-        local choice name size model
-        local -a rows=()
-        while read -r name size model; do
-            [[ -n "$name" ]] && rows+=(FALSE "/dev/$name" "$size" "$model")
-        done < <(lsblk -dno NAME,SIZE,MODEL 2>/dev/null)
-        if (( ${#rows[@]} > 0 )); then
-            choice="$(zenity --list --title="Boot Repair" \
-                --text="Select the disk for BIOS GRUB" \
-                --column="Install" --column="Disk" --column="Size" --column="Model" \
-                --hide-column=1 "${rows[@]}" 2>/dev/null || true)"
-            if [[ -n "$choice" ]]; then
-                printf '%s\n' "$choice"
-                return 0
-            fi
-        fi
-    elif (( ! ASSUME_YES )); then
-        local ans
-        read -r -p "Target disk for BIOS GRUB [${guessed:-/dev/sdX}]: " ans || true
-        [[ -n "$ans" ]] && { printf '%s\n' "$ans"; return 0; }
-    fi
-    [[ -n "$guessed" ]] || die "cannot determine BIOS target disk; pass --disk /dev/sdX"
-    printf '%s\n' "$guessed"
-}
 
 # ---------- preflight ----------
-(( EUID == 0 )) || die "must be run as root (from the Live ISO)"
-[[ -d "$ROOT" ]] || die "root mount point not found: $ROOT"
-[[ -f "$ROOT/etc/fstab" ]] || die "$ROOT/etc/fstab not found; mount the installed system's root at $ROOT first"
-[[ -d "$ROOT/boot" ]] || die "$ROOT/boot not found"
-command -v arch-chroot >/dev/null || die "arch-chroot missing (boot from an arch-mini Live ISO)"
-command -v findmnt >/dev/null || die "findmnt missing"
-command -v parted >/dev/null || die "parted missing (pacman -S parted)"
+(( EUID == 0 )) || die "must be run as root (from a Live ISO)"
+for tool in arch-chroot findmnt lsblk parted blkid; do
+    command -v "$tool" >/dev/null || die "$tool missing (boot from an arch-mini Live ISO / pacman -S parted)"
+done
 
-chosen_mode="$(ui_choose_mode)"
-if [[ "$chosen_mode" == auto ]]; then
-    if [[ -d /sys/firmware/efi ]]; then chosen_mode="uefi"; else chosen_mode="bios"; fi
+if [[ -z "$ROOT" ]]; then
+    # Interactive partition picker + mount management
+    if (( DRY_RUN )); then
+        select_partitions || die "partition selection failed"
+        log "[dry-run] root=$SEL_ROOT esp=${SEL_ESP:-none} boot=${SEL_BOOT:-none} home=${SEL_HOME:-none}"
+        log "[dry-run] mode=${OPT_MODE:-$SEL_MODE} action=${OPT_ACTION:-$SEL_ACTION} os-prober=$SEL_OSPROBER"
+        exit 0
+    fi
+    select_partitions || die "partition selection failed"
+    ROOT="$DEFAULT_TARGET"
+    mount_target "$ROOT" || die "failed to mount selected partitions"
+    trap umount_target EXIT
+else
+    # Caller already mounted the target root; optionally mount extra partitions.
+    [[ -d "$ROOT" && -f "$ROOT/etc/fstab" && -d "$ROOT/boot" ]] || \
+        die "$ROOT does not look like a mounted system (missing etc/fstab or boot)"
+    SEL_ROOT="$(disk_of_path "$ROOT" 2>/dev/null || true)"
+    if [[ -n "$OPT_BOOT" ]]; then
+        mkdir -p "$ROOT/boot"
+        mount "$OPT_BOOT" "$ROOT/boot" || die "cannot mount $OPT_BOOT on $ROOT/boot"
+        MOUNTED_LIST+=("$ROOT/boot")
+    fi
+    if [[ -n "$OPT_ESP" ]]; then
+        mkdir -p "$ROOT/boot/efi"
+        mount "$OPT_ESP" "$ROOT/boot/efi" || die "cannot mount $OPT_ESP on $ROOT/boot/efi"
+        MOUNTED_LIST+=("$ROOT/boot/efi")
+    fi
+    if [[ -n "$OPT_HOME" ]]; then
+        mkdir -p "$ROOT/home"
+        mount "$OPT_HOME" "$ROOT/home" || die "cannot mount $OPT_HOME on $ROOT/home"
+        MOUNTED_LIST+=("$ROOT/home")
+    fi
+    if (( ${#MOUNTED_LIST[@]} > 0 )); then trap umount_target EXIT; fi
+fi
+
+MODE="${OPT_MODE:-$SEL_MODE}"
+ACTION="${OPT_ACTION:-$SEL_ACTION}"
+[[ "$MODE" == auto || "$MODE" == uefi || "$MODE" == bios ]] || die "invalid --mode: $MODE"
+[[ "$ACTION" == install || "$ACTION" == menu ]] || die "invalid --action: $ACTION"
+if [[ "$MODE" == auto ]]; then
+    if [[ -d /sys/firmware/efi ]]; then MODE="uefi"; else MODE="bios"; fi
 fi
 
 log "target root: $ROOT"
-log "mode: $chosen_mode"
+log "mode: $MODE | action: $ACTION | os-prober: $SEL_OSPROBER"
 
-if [[ "$chosen_mode" == uefi ]]; then
-    if ! esp="$(esp_chroot_dir "$ROOT")"; then
-        die "no FAT32 ESP mounted at $ROOT/boot/efi or $ROOT/boot; mount it first (e.g. mount /dev/sda1 $ROOT/boot/efi)"
-    fi
-    log "ESP: ${ROOT}${esp} (in target: $esp)"
-    if (( DRY_RUN )); then
-        log "[dry-run] arch-chroot $ROOT: grub-install --target=x86_64-efi --efi-directory=$esp --removable --recheck"
-        log "[dry-run] arch-chroot $ROOT: grub-mkconfig -o /boot/grub/grub.cfg"
-        exit 0
-    fi
-    ui_confirm "Reinstall UEFI GRUB on ${ROOT}${esp}? Existing EFI/BOOT/BOOTX64.EFI will be overwritten." || die "cancelled by user"
-    install_grub_uefi "$ROOT"
-    ui_info "UEFI GRUB reinstalled successfully ($esp). You can reboot now."
-
-elif [[ "$chosen_mode" == bios ]]; then
-    BOOT_DISK="$(ui_choose_disk)"
-    [[ -b "$BOOT_DISK" ]] || die "not a block device: $BOOT_DISK"
-    log "BIOS target disk: $BOOT_DISK"
-    PTTYPE="$(blkid -p -s PTTYPE -o value "$BOOT_DISK" 2>/dev/null || true)"
-    NEED_BIOS_GRUB=0
-    if [[ "$PTTYPE" == "gpt" ]] && ! parted -s "$BOOT_DISK" print 2>/dev/null | grep -qi 'bios_grub'; then
-        NEED_BIOS_GRUB=1
-    fi
-    if (( DRY_RUN )); then
-        if (( NEED_BIOS_GRUB )); then
-            log "[dry-run] create bios_grub partition on $BOOT_DISK"
+if (( DRY_RUN )); then
+    if [[ "$ACTION" == install ]]; then
+        if [[ "$MODE" == uefi ]]; then
+            log "[dry-run] arch-chroot $ROOT: grub-install --target=x86_64-efi --efi-directory=<ESP> --removable --recheck"
+        else
+            log "[dry-run] arch-chroot $ROOT: grub-install --target=i386-pc --recheck <DISK>"
         fi
-        log "[dry-run] arch-chroot $ROOT: grub-install --target=i386-pc --recheck $BOOT_DISK"
-        log "[dry-run] arch-chroot $ROOT: grub-mkconfig -o /boot/grub/grub.cfg"
-        exit 0
     fi
-    ui_confirm "Reinstall BIOS GRUB on $BOOT_DISK? The MBR / BIOS Boot Partition will be overwritten." || die "cancelled by user"
-    if (( NEED_BIOS_GRUB )); then
-        ui_confirm "GPT disk $BOOT_DISK has no bios_grub partition. Create one in the leading free space? This modifies the partition table." || die "cancelled by user"
-        ensure_bios_grub "$BOOT_DISK"
-    fi
-    install_grub_bios "$ROOT" "$BOOT_DISK"
-    ui_info "BIOS GRUB reinstalled successfully on $BOOT_DISK. You can reboot now."
-else
-    die "unsupported mode: $chosen_mode"
+    log "[dry-run] arch-chroot $ROOT: grub-mkconfig -o /boot/grub/grub.cfg"
+    exit 0
 fi
+
+if [[ "$ACTION" == install ]]; then
+    if [[ "$MODE" == uefi ]]; then
+        if ! esp="$(esp_chroot_dir "$ROOT")"; then
+            die "no FAT32 ESP at $ROOT/boot/efi or $ROOT/boot; select a FAT32 EFI partition in the picker"
+        fi
+        log "ESP: ${ROOT}${esp} (in target: $esp)"
+        ui_confirm "重装 UEFI GRUB 到 ${ROOT}${esp}？将覆盖 EFI/BOOT/BOOTX64.EFI。" || die "cancelled by user"
+        install_grub_uefi "$ROOT"
+    else
+        if [[ -z "$BOOT_DISK" ]]; then
+            BOOT_DISK="$(disk_of_path "$ROOT" 2>/dev/null || true)"
+        fi
+        [[ -n "$BOOT_DISK" && -b "$BOOT_DISK" ]] || \
+            die "cannot determine BIOS target disk; pass --disk /dev/sdX"
+        log "BIOS target disk: $BOOT_DISK"
+        PTTYPE="$(blkid -p -s PTTYPE -o value "$BOOT_DISK" 2>/dev/null || true)"
+        NEED_BIOS_GRUB=0
+        if [[ "$PTTYPE" == "gpt" ]] && ! parted -s "$BOOT_DISK" print 2>/dev/null | grep -qi 'bios_grub'; then
+            NEED_BIOS_GRUB=1
+        fi
+        ui_confirm "重装 BIOS GRUB 到 $BOOT_DISK？将覆盖 MBR / BIOS Boot Partition。" || die "cancelled by user"
+        if (( NEED_BIOS_GRUB )); then
+            ui_confirm "GPT 磁盘 $BOOT_DISK 缺少 bios_grub 分区，是否在首分区前空闲区创建？这会修改分区表。" || die "cancelled by user"
+            ensure_bios_grub "$BOOT_DISK"
+        fi
+        install_grub_bios "$ROOT" "$BOOT_DISK"
+    fi
+fi
+
+# Always regenerate grub.cfg (both "install" and "menu" actions).
+rebuild_grub_menu "$ROOT" "$SEL_OSPROBER" || die "grub-mkconfig failed"
+if [[ "$ACTION" == menu ]]; then
+    ui_info "已重建 /boot/grub/grub.cfg，菜单已更新（未覆盖 EFI 引导文件）。请重启验证。"
+else
+    ui_info "GRUB 引导器与启动菜单已修复完成，可以重启验证。"
+fi
+log "done"

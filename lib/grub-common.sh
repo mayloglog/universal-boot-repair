@@ -86,8 +86,7 @@ install_grub_uefi() {
     arch-chroot "$root" bash -c '
         set -e
         esp="$1"
-        command -v grub-install >/dev/null
-        command -v grub-mkconfig >/dev/null
+        command -v grub-install >/dev/null || { echo "grub-install missing in target; pacman -S grub" >&2; exit 1; }
         grub-install --target=x86_64-efi --efi-directory="$esp" --removable --recheck
         if [[ ! -f "$esp/EFI/BOOT/BOOTX64.EFI" && -f "$esp/EFI/BOOT/grubx64.efi" ]]; then
             cp "$esp/EFI/BOOT/grubx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
@@ -96,7 +95,6 @@ install_grub_uefi() {
             echo "EFI/BOOT/BOOTX64.EFI missing after grub-install" >&2
             exit 1
         }
-        grub-mkconfig -o /boot/grub/grub.cfg
     ' _ "$esp"
 }
 
@@ -108,9 +106,37 @@ install_grub_bios() {
     arch-chroot "$root" bash -c '
         set -e
         disk="$1"
-        command -v grub-install >/dev/null
-        command -v grub-mkconfig >/dev/null
+        command -v grub-install >/dev/null || { echo "grub-install missing in target; pacman -S grub" >&2; exit 1; }
         grub-install --target=i386-pc --recheck "$disk"
-        grub-mkconfig -o /boot/grub/grub.cfg
     ' _ "$disk"
+
+# Regenerate /boot/grub/grub.cfg inside the target system.
+# When prober=1, GRUB_DISABLE_OS_PROBER=false is enabled only for this run and
+# /etc/default/grub is restored afterwards, so other distributions / Windows
+# entries can be added to the menu without leaving permanent config edits.
+rebuild_grub_menu() {
+    local root="$1" prober="${2:-1}"
+    arch-chroot "$root" bash -c '
+        set -e
+        prober="$1"
+        command -v grub-mkconfig >/dev/null || { echo "grub-mkconfig missing in target; pacman -S grub" >&2; exit 1; }
+        if [[ "$prober" == "1" ]]; then
+            if command -v os-prober >/dev/null; then
+                if [[ -f /etc/default/grub ]]; then
+                    cp -a /etc/default/grub /etc/default/grub.boot-repair.bak
+                    restore() { mv -f /etc/default/grub.boot-repair.bak /etc/default/grub; }
+                    trap restore EXIT
+                    sed -i -E "s/^[[:space:]]*#?[[:space:]]*GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/" /etc/default/grub
+                    grep -q "^GRUB_DISABLE_OS_PROBER=" /etc/default/grub || \
+                        echo "GRUB_DISABLE_OS_PROBER=false" >> /etc/default/grub
+                else
+                    echo "warning: /etc/default/grub missing, os-prober may stay disabled" >&2
+                fi
+            else
+                echo "warning: os-prober not installed in target (pacman -S os-prober to detect Windows/other Linux)" >&2
+            fi
+        fi
+        grub-mkconfig -o /boot/grub/grub.cfg
+    ' _ "$prober"
+}
 }
