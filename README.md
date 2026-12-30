@@ -21,9 +21,12 @@
 ## 图形界面
 
 - **功能说明与警告**：表单顶部详细说明软件功能、覆盖 EFI/MBR 的风险，并提示先用磁盘检查工具（GParted、GNOME 磁盘、KDE 分区管理器）或 `lsblk -f` 核对分区具体名称
-- **引导模式与操作 CB 附带详细说明**：下拉项直接写明各自行为，另有「详细说明与警告」按钮弹出完整解释（三种操作的区别、UEFI/BIOS 细节、安全边界）
+- **行内说明**：引导模式、操作、启动项写入位置、详细说明按钮上方均直接显示对应说明文字，不必悬停或打开弹窗即可看到各选项行为
+- **底部两个功能按钮**：「覆盖修复（选择 EFI）」按上方所选操作执行重装引导器或仅重建菜单；「新增修复（选择 EFI）」始终只追加一条启动项、不动现有 GRUB 与菜单。UEFI 模式下要求先选择 EFI 分区
 - **「扫描其他系统」按钮**：一键在本机运行 `os-prober`，弹窗列出检测到的 Windows / 其他 Linux，并在后续重建菜单时启用 `os-prober`；未安装 `os-prober` 时会给出安装提示
+- **「查看详细说明」按钮**：弹出三种操作区别、UEFI/BIOS 细节与警告的完整说明
 - **「启动项写入位置」**：`仅新增启动项` 时可选择写入当前系统 `/boot/grub/grub.cfg`（可立即引导另一块盘）或目标系统 `/boot/grub/grub.cfg`（保留目标原菜单）
+- 表单同时兼容 **yad ≥ 15**（`--field=LABEL:TYPE` + 位置参数默认值）与旧版 yad（`:VALUE` 语法）
 
 | 后端 | 触发条件 | 体验 |
 |---|---|---|
@@ -57,7 +60,7 @@ GUI 后端只负责弹窗与选择，**真正写引导的是 `grub-install`、`g
 ```bash
 cd universal-boot-repair
 makepkg -s                                        # 生成通用包
-sudo pacman -U universal-boot-repair-0.1.0-4-any.pkg.tar.zst
+sudo pacman -U universal-boot-repair-0.1.0-5-any.pkg.tar.zst
 # 或一步打包并安装：makepkg -si
 ```
 

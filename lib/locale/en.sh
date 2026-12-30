@@ -3,14 +3,9 @@
 
 UBR_MSG["app_name"]="Universal Boot Repair"
 UBR_MSG["form_title"]="Universal Boot Repair - Partition Selection"
-UBR_MSG["intro"]="WHAT THIS TOOL DOES
-Mount the Linux system on another disk, choose its EFI, root (/), /boot and /home partitions, and repair or extend its GRUB boot configuration. Works from a Live ISO or from any installed Linux; the currently running system is protected.
-
-WARNING
-Some actions overwrite EFI/BOOT/BOOTX64.EFI, the disk MBR, or append to a GRUB menu file. A wrong disk or partition can make a system unbootable. Back up important data before continuing.
-
-PARTITION NAMES
-Use a disk utility (GParted, GNOME Disks, KDE Partition Manager) or 'lsblk -f' to check exact device names, file systems and labels before selecting a partition."
+UBR_MSG["intro"]="WHAT IT DOES: Mount Linux on another disk, pick EFI, root (/), /boot and /home, then reinstall GRUB, rebuild the menu or append one boot entry. Runs from a Live ISO or any Linux, protecting the running system.
+WARNING: Some actions overwrite EFI/BOOT/BOOTX64.EFI or the disk MBR; the wrong partition can make a system unbootable. Back up important data first.
+PARTITION NAMES: Use a disk utility (GParted / GNOME Disks / 'lsblk -f') to verify exact device names, file systems and labels."
 
 UBR_MSG["help_title"]="Detailed Options and Warnings"
 UBR_MSG["help_lines"]="ACTIONS
@@ -147,3 +142,12 @@ UBR_MSG["usage_options"]="  --root DIR       Use an already-mounted target root 
 UBR_MSG["usage_footer"]="Runs from any Linux environment; elevates automatically via pkexec or sudo.
 Refuses to modify the currently running system's own root / boot / ESP.
 GUI needs: pacman -S yad  (or zenity)."
+
+UBR_MSG["inline_mode"]="BOOT MODE - Auto: infer from current boot (recommended); UEFI: write EFI/BOOT/BOOTX64.EFI on ESP\nBIOS/Legacy: write MBR (GPT disks need a bios_grub partition, modifying the partition table)."
+UBR_MSG["inline_action"]="ACTION - Reinstall GRUB + rebuild menu: overwrite ESP/MBR; Rebuild menu only: keep bootloader, regenerate grub.cfg\nAdd boot entry only: keep GRUB and existing menu, append one menuentry."
+UBR_MSG["inline_action2"]="BOTTOM BUTTONS - 'Overwrite repair (select EFI)' runs the install/menu action chosen above; 'Add repair (select EFI)' always appends one boot entry without touching existing GRUB."
+UBR_MSG["inline_cfg"]="ENTRY LOCATION - Used by 'Add boot entry only': Current system = this host's /boot/grub/grub.cfg (boots the other disk)\nTarget system = the mounted system's grub.cfg."
+UBR_MSG["inline_help"]="DETAILS AND WARNINGS - Click the button below for full option explanations, overwrite risks, partition-name checks and safety limits."
+UBR_MSG["btn_overwrite"]="Overwrite repair (select EFI)"
+UBR_MSG["btn_add"]="Add repair (select EFI)"
+UBR_MSG["err_efi_required"]="UEFI mode requires an EFI partition (FAT32). Select one in the EFI partition drop-down above."

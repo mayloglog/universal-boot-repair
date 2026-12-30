@@ -101,34 +101,73 @@ _apply_scan_state() {
     fi
 }
 
-# yad form: all mount points and options in one dialog.
-# The Scan and Detailed help fields are BTN fields that open helper dialogs
-# without closing the main form.
+# yad major version (15.0 changed --field to LABEL[:TYPE] with positional defaults).
+_yad_major() {
+    local v
+    v="$(yad --version 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+    printf '%s' "${v:-0}"
+}
+
+# Turn a catalog line (with literal \n break points) into an inline LBL text.
+_inline_label() {
+    local t
+    t="$(tr "$1")"
+    t="${t//\\n/$'\n'}"
+    printf '%s' "$t"
+}
+
+# yad form: mount points + inline descriptions above the red-box items,
+# FBTN buttons for the green-box items, and two action buttons at the bottom.
+# Supports both yad >= 15 (positional defaults) and older yad (:VALUE syntax).
 _select_yad() {
-    local opts mode action cfg scan_cmd help_cmd out
+    local opts mode action cfg scan_cmd help_cmd out rc=0 major
+    local -a labels=() types=() defaults=() args=()
     opts="$(_combo_options)"
     mode="$(tr mode_auto)!$(tr mode_uefi)!$(tr mode_bios)"
-    action="$(tr action_install)!$(tr action_menu)!$(tr action_add)"
+    action="$(tr action_install)!$(tr action_menu)"
     cfg="$(tr cfg_host)!$(tr cfg_target)"
     scan_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --scan --ui yad --lang \"$UBR_LANG\""
     help_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --help --ui yad --lang \"$UBR_LANG\""
 
-    out="$(yad --form --title="$(tr form_title)" \
-        --text="$(tr intro)" \
-        --width=820 --separator="|" \
-        --field="$(tr field_root):CB:${opts}" \
-        --field="$(tr field_esp):CB:${opts}" \
-        --field="$(tr field_boot):CB:${opts}" \
-        --field="$(tr field_home):CB:${opts}" \
-        --field="$(tr field_mode):CB:${mode}" \
-        --field="$(tr field_action):CB:${action}" \
-        --field="$(tr field_cfg):CB:${cfg}" \
-        --field="$(tr field_scan):BTN:${scan_cmd}" \
-        --field="$(tr field_help):BTN:${help_cmd}" \
-        --button="$(tr btn_cancel):1" --button="$(tr btn_start):0" 2>/dev/null)" || return 1
+    # Field order is fixed; output values arrive in this same order.
+    _add_field() { labels+=("$1"); types+=("$2"); defaults+=("$3"); }
+    _add_field "$(tr field_root)"     "CB"  "$opts"
+    _add_field "$(tr field_esp)"      "CB"  "$opts"
+    _add_field "$(tr field_boot)"     "CB"  "$opts"
+    _add_field "$(tr field_home)"     "CB"  "$opts"
+    _add_field "$(_inline_label inline_mode)"   "LBL" " "
+    _add_field "$(tr field_mode)"     "CB"  "$mode"
+    _add_field "$(_inline_label inline_action)" "LBL" " "
+    _add_field "$(tr field_action)"   "CB"  "$action"
+    _add_field "$(_inline_label inline_cfg)"    "LBL" " "
+    _add_field "$(tr field_cfg)"      "CB"  "$cfg"
+    _add_field "$(tr btn_scan)"       "FBTN" "$scan_cmd"
+    _add_field "$(_inline_label inline_help)"   "LBL" " "
+    _add_field "$(tr btn_help)"       "FBTN" "$help_cmd"
 
-    local root esp boot home chosen_mode chosen_action chosen_cfg _s _h
-    IFS='|' read -r root esp boot home chosen_mode chosen_action chosen_cfg _s _h <<< "$out"
+    major="$(_yad_major)"
+    args=(--form --title="$(tr form_title)" --text="$(tr intro)" \
+        --width=1000 --separator="|")
+    local i
+    for ((i = 0; i < ${#labels[@]}; i++)); do
+        if (( major >= 15 )); then
+            args+=("--field=${labels[$i]}:${types[$i]}")
+        elif [[ -n "${types[$i]}" ]]; then
+            args+=("--field=${labels[$i]}:${types[$i]}:${defaults[$i]}")
+        else
+            args+=("--field=${labels[$i]}")
+        fi
+    done
+    args+=(--button="$(tr btn_cancel):1" \
+           --button="$(tr btn_overwrite):10" \
+           --button="$(tr btn_add):11")
+    if (( major >= 15 )); then args+=("${defaults[@]}"); fi
+
+    if out="$(yad "${args[@]}" 2>/dev/null)"; then rc=0; else rc=$?; fi
+    (( rc == 10 || rc == 11 )) || return 1
+
+    local root esp boot home _lm chosen_mode _la chosen_action _lc chosen_cfg _ls _lh _help
+    IFS='|' read -r root esp boot home _lm chosen_mode _la chosen_action _lc chosen_cfg _ls _lh _help <<< "$out"
     SEL_ROOT="$(_dev_from_desc "$root")" || return 1
     SEL_ESP="$(_dev_from_desc "$esp")" || return 1
     SEL_BOOT="$(_dev_from_desc "$boot")" || return 1
@@ -138,16 +177,30 @@ _select_yad() {
         "$(tr mode_bios)") SEL_MODE="bios" ;;
         *)                 SEL_MODE="auto" ;;
     esac
-    case "$chosen_action" in
-        "$(tr action_menu)") SEL_ACTION="menu" ;;
-        "$(tr action_add)")  SEL_ACTION="add" ;;
-        *)                   SEL_ACTION="install" ;;
-    esac
+    if (( rc == 11 )); then
+        SEL_ACTION="add"
+    else
+        case "$chosen_action" in
+            "$(tr action_menu)") SEL_ACTION="menu" ;;
+            *)                   SEL_ACTION="install" ;;
+        esac
+    fi
     case "$chosen_cfg" in
         "$(tr cfg_target)") SEL_CFG="target" ;;
         *)                  SEL_CFG="host" ;;
     esac
     _apply_scan_state
+    # In UEFI mode both action buttons expect an EFI partition to be selected.
+    if [[ -z "$SEL_ESP" ]]; then
+        local eff="$SEL_MODE"
+        if [[ "$eff" == auto ]]; then
+            [[ -d /sys/firmware/efi ]] && eff="uefi" || eff="bios"
+        fi
+        if [[ "$eff" == uefi ]]; then
+            yad --error --title="$(tr app_name)" --text="$(tr err_efi_required)" 2>/dev/null || true
+            return 1
+        fi
+    fi
 }
 
 # zenity fallback: one --list prompt per mount point.

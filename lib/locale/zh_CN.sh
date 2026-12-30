@@ -2,14 +2,9 @@
 
 UBR_MSG["app_name"]="通用启动修复器"
 UBR_MSG["form_title"]="通用启动修复器 · 分区选择与修复"
-UBR_MSG["intro"]="软件功能
-挂载另一块硬盘上的 Linux 系统，手动选择 EFI 分区、根分区 /、独立 /boot 与 /home 分区，即可重装 GRUB 引导器、重建启动菜单，或只向现有菜单新增一条启动项。支持 Live ISO 和任意已安装的 Linux 环境，并自动保护当前正在运行的系统。
-
-重要警告
-部分操作会覆盖 EFI/BOOT/BOOTX64.EFI、磁盘 MBR，或向现有 GRUB 菜单文件追加内容。选错磁盘或分区可能导致系统无法启动，操作前请务必备份重要数据。
-
-分区名称确认
-选择前请用磁盘检查工具（GParted、GNOME 磁盘、KDE 分区管理器）或命令 lsblk -f 核对设备名、文件系统和卷标，确认无误后再继续。"
+UBR_MSG["intro"]="软件功能：挂载另一块硬盘上的 Linux，选择 EFI、根分区 /、独立 /boot 与 /home，即可重装 GRUB、重建菜单或仅新增启动项；支持 Live ISO 与任意 Linux，并保护当前运行系统。
+重要警告：部分操作会覆盖 EFI/BOOT/BOOTX64.EFI 或磁盘 MBR，选错分区可能导致无法启动，请先备份重要数据。
+分区名称确认：请先用磁盘检查工具（GParted / GNOME 磁盘 / lsblk -f）核对设备名、文件系统与卷标。"
 
 UBR_MSG["help_title"]="操作与引导模式详细说明及警告"
 UBR_MSG["help_lines"]="三种操作
@@ -146,3 +141,12 @@ UBR_MSG["usage_options"]="  --root DIR       使用已挂载的目标根（跳�
 UBR_MSG["usage_footer"]="可从任意 Linux 环境运行，自动通过 pkexec 或 sudo 提权。
 禁止修改当前运行系统自身的 /、/boot、/boot/efi 分区。
 图形界面需要：pacman -S yad（或 zenity）。"
+
+UBR_MSG["inline_mode"]="引导模式 - 自动：按当前启动方式推断（推荐）；UEFI：写入 ESP 的 EFI/BOOT/BOOTX64.EFI\nBIOS/Legacy：写入磁盘 MBR，GPT 盘需 bios_grub 分区（会修改分区表）。"
+UBR_MSG["inline_action"]="操作 - 重装 GRUB 引导器并重建菜单：覆盖 ESP/MBR；仅重建菜单：不动引导器，按模板重建\n仅新增启动项：不动现有 GRUB 与菜单，只追加一条 menuentry。"
+UBR_MSG["inline_action2"]="底部按钮说明 - 「覆盖修复（选择 EFI）」执行上方所选的安装/重建操作；「新增修复（选择 EFI）」不动现有 GRUB，只追加启动项。"
+UBR_MSG["inline_cfg"]="启动项写入位置 - 仅「新增启动项」生效：当前系统 = 本机 /boot/grub/grub.cfg（可立即引导另一块盘）\n目标系统 = 挂载系统的 /boot/grub/grub.cfg。"
+UBR_MSG["inline_help"]="详细说明与警告 - 点击下方按钮查看三种操作区别、覆盖风险、分区名称确认方法与安全边界。"
+UBR_MSG["btn_overwrite"]="覆盖修复（选择 EFI）"
+UBR_MSG["btn_add"]="新增修复（选择 EFI）"
+UBR_MSG["err_efi_required"]="UEFI 模式需要先选择 EFI 分区（FAT32），请从上方 EFI 分区下拉框中选择。"

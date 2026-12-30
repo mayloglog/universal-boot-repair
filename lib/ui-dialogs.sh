@@ -5,6 +5,12 @@
 #   ui-dialogs.sh --help  --ui yad|zenity|cli
 set -euo pipefail
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_ORIG_ARGS=("$@")
+for ((_i = 0; _i < ${#_ORIG_ARGS[@]}; _i++)); do
+    if [[ "${_ORIG_ARGS[$_i]}" == "--lang" && -n "${_ORIG_ARGS[$((_i + 1))]:-}" ]]; then
+        export BOOT_REPAIR_LANG="${_ORIG_ARGS[$((_i + 1))]}"
+    fi
+done
 # shellcheck source=i18n.sh
 source "$LIB_DIR/i18n.sh"
 
@@ -15,6 +21,7 @@ while [[ $# -gt 0 ]]; do
         --scan) ACTION="scan"; shift ;;
         --help) ACTION="help"; shift ;;
         --ui)   UI="${2:-auto}"; shift 2 ;;
+        --lang) shift 2 ;;
         *)      exit 1 ;;
     esac
 done

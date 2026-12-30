@@ -2,14 +2,9 @@
 
 UBR_MSG["app_name"]="通用啟動修復器"
 UBR_MSG["form_title"]="通用啟動修復器 · 分割區選擇與修復"
-UBR_MSG["intro"]="軟體功能
-掛載另一顆硬碟上的 Linux 系統，手動選擇 EFI 分割區、根目錄 /、獨立 /boot 與 /home 分割區，即可重裝 GRUB 開機載入器、重建啟動選單，或只向現有選單新增一筆啟動項目。支援 Live ISO 與任意已安裝的 Linux 環境，並自動保護目前正在運作的系統。
-
-重要警告
-部分操作會覆寫 EFI/BOOT/BOOTX64.EFI、磁碟 MBR，或向現有 GRUB 選單檔追加內容。選錯磁碟或分割區可能導致系統無法啟動，執行前請務必備份重要資料。
-
-分割區名稱確認
-選擇前請用磁碟檢查工具（GParted、GNOME 磁碟、KDE 分割區管理員）或指令 lsblk -f 核對裝置名稱、檔案系統與標籤，確認無誤後再繼續。"
+UBR_MSG["intro"]="軟體功能：掛載另一顆硬碟上的 Linux，選擇 EFI、根目錄 /、獨立 /boot 與 /home，即可重裝 GRUB、重建選單或僅新增啟動項目；支援 Live ISO 與任意 Linux，並保護目前運作系統。
+重要警告：部分操作會覆寫 EFI/BOOT/BOOTX64.EFI 或磁碟 MBR，選錯分割區可能導致無法啟動，請先備份重要資料。
+分割區名稱確認：請先用磁碟檢查工具（GParted / GNOME 磁碟 / lsblk -f）核對裝置名稱、檔案系統與標籤。"
 
 UBR_MSG["help_title"]="操作與開機模式詳細說明及警告"
 UBR_MSG["help_lines"]="三種操作
@@ -146,3 +141,12 @@ UBR_MSG["usage_options"]="  --root DIR       使用已掛載的目標根目錄�
 UBR_MSG["usage_footer"]="可從任意 Linux 環境執行，自動透過 pkexec 或 sudo 提權。
 禁止修改目前運作系統自身的 /、/boot、/boot/efi 分割區。
 圖形介面需要：pacman -S yad（或 zenity）。"
+
+UBR_MSG["inline_mode"]="開機模式 - 自動：依目前啟動方式推斷（建議）；UEFI：寫入 ESP 的 EFI/BOOT/BOOTX64.EFI\nBIOS/Legacy：寫入磁碟 MBR，GPT 磁碟需 bios_grub 分割區（會修改分割區表）。"
+UBR_MSG["inline_action"]="操作 - 重裝 GRUB 開機載入器並重建選單：覆寫 ESP/MBR；僅重建選單：不動開機載入器，依範本重建\n僅新增啟動項目：不動現有 GRUB 與選單，只追加一筆 menuentry。"
+UBR_MSG["inline_action2"]="底部按鈕說明 - 「覆蓋修復（選擇 EFI）」執行上方所選的安裝/重建操作；「新增修復（選擇 EFI）」不動現有 GRUB，只追加啟動項目。"
+UBR_MSG["inline_cfg"]="啟動項目寫入位置 - 僅「新增啟動項目」生效：目前系統 = 本機 /boot/grub/grub.cfg（可立即啟動另一顆硬碟）\n目標系統 = 掛載系統的 /boot/grub/grub.cfg。"
+UBR_MSG["inline_help"]="詳細說明與警告 - 點擊下方按鈕查看三種操作區別、覆寫風險、分割區名稱確認方法與安全邊界。"
+UBR_MSG["btn_overwrite"]="覆蓋修復（選擇 EFI）"
+UBR_MSG["btn_add"]="新增修復（選擇 EFI）"
+UBR_MSG["err_efi_required"]="UEFI 模式需先選擇 EFI 分割區（FAT32），請從上方 EFI 分割區下拉框中選擇。"
