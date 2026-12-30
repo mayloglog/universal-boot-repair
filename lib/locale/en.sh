@@ -9,8 +9,8 @@ PARTITION NAMES: Use a disk utility (GParted / GNOME Disks / 'lsblk -f') to veri
 
 UBR_MSG["help_title"]="Detailed Options and Warnings"
 UBR_MSG["help_lines"]="ACTIONS
-1. Reinstall GRUB + rebuild menu: runs grub-install (overwrites EFI/BOOT/BOOTX64.EFI or the disk MBR) and then regenerates /boot/grub/grub.cfg. Use when GRUB itself is broken or missing.
-2. Rebuild menu only: does NOT run grub-install and does NOT touch the EFI/MBR bootloader. Regenerates /boot/grub/grub.cfg from /etc/grub.d templates, keeping existing automatic entries and adding detected systems. Custom entries written directly into grub.cfg by hand will be lost.
+1. Reinstall GRUB + rebuild menu: runs the GRUB installer (overwrites EFI/BOOT/BOOTX64.EFI or the disk MBR) and then regenerates grub.cfg. Use when GRUB itself is broken or missing.
+2. Rebuild menu only: does NOT run the GRUB installer and does NOT touch the EFI/MBR bootloader. Regenerates grub.cfg from /etc/grub.d templates, keeping existing automatic entries and adding detected systems. Custom entries written directly into grub.cfg by hand will be lost.
 3. Add boot entry only: leaves the existing GRUB bootloader and every existing menu line untouched. Appends one new menuentry for the selected root partition to the chosen grub.cfg, after creating a timestamped backup. Ideal when GRUB already boots and you only want to add another Linux.
 
 BOOT MODE
@@ -48,8 +48,8 @@ UBR_MSG["action_install"]="Reinstall GRUB + rebuild menu (overwrites ESP or MBR)
 UBR_MSG["action_menu"]="Rebuild GRUB menu only (keep bootloader, update entries)"
 UBR_MSG["action_add"]="Add boot entry only (keep GRUB and existing menu, append one)"
 
-UBR_MSG["cfg_host"]="Current system /boot/grub/grub.cfg (boots the mounted disk)"
-UBR_MSG["cfg_target"]="Target system /boot/grub/grub.cfg (keep target menu)"
+UBR_MSG["cfg_host"]="Current system grub.cfg (boots the mounted disk)"
+UBR_MSG["cfg_target"]="Target system grub.cfg (keep target menu)"
 
 UBR_MSG["scan_title"]="Scan other operating systems"
 UBR_MSG["scan_running"]="Running os-prober on the host..."
@@ -70,7 +70,7 @@ UBR_MSG["cli_prompt_num"]="Enter number or device path"
 UBR_MSG["cli_required_mark"]=" (required)"
 UBR_MSG["cli_action_prompt"]="Action [1=reinstall GRUB + rebuild menu / 2=rebuild menu only / 3=add boot entry only] (default 1)"
 UBR_MSG["cli_mode_prompt"]="Boot mode [auto/uefi/bios] (default auto)"
-UBR_MSG["cli_cfg_prompt"]="Where to add the entry [1=current system /boot/grub/grub.cfg / 2=target system /boot/grub/grub.cfg] (default 1)"
+UBR_MSG["cli_cfg_prompt"]="Where to add the entry [1=current system grub.cfg / 2=target system grub.cfg] (default 1)"
 UBR_MSG["cli_scan_prompt"]="Scan other operating systems with os-prober now? [y/N]"
 
 UBR_MSG["err_no_partitions"]="no mountable partitions found"
@@ -87,6 +87,7 @@ UBR_MSG["err_invalid_ui"]="invalid --ui"
 UBR_MSG["err_invalid_cfg"]="invalid --grub-cfg"
 UBR_MSG["err_tool_missing"]="missing (install util-linux and parted)"
 UBR_MSG["err_no_chroot"]="neither arch-chroot nor chroot found"
+UBR_MSG["err_no_platform"]="platform adapter for the target distro is missing"
 UBR_MSG["err_lib_missing"]="library directory not found"
 UBR_MSG["err_root_priv_required"]="root privileges required; re-run with sudo or pkexec"
 UBR_MSG["err_unknown_opt"]="unknown option (try --help)"
@@ -98,7 +99,7 @@ UBR_MSG["err_no_kernel"]="no kernel/initramfs found in the target /boot; cannot 
 UBR_MSG["err_no_grub_cfg"]="GRUB menu file not found"
 UBR_MSG["err_entry_exists"]="a boot-repair entry for this root UUID already exists in %s; nothing was added"
 UBR_MSG["err_cancelled"]="cancelled by user"
-UBR_MSG["err_grub_mkconfig"]="grub-mkconfig failed"
+UBR_MSG["err_grub_mkconfig"]="GRUB menu rebuild failed"
 UBR_MSG["err_no_prober_target"]="os-prober is not installed in the target (pacman -S os-prober to detect Windows/other Linux)"
 UBR_MSG["err_dry_root_guard"]="Refusing to target the running system's /"
 
@@ -110,7 +111,7 @@ UBR_MSG["log_cfg_file"]="GRUB menu file"
 UBR_MSG["log_done"]="done"
 UBR_MSG["log_dry_install_uefi"]="[dry-run] chroot: grub-install --target=x86_64-efi --efi-directory=<ESP> --removable --recheck"
 UBR_MSG["log_dry_install_bios"]="[dry-run] chroot: grub-install --target=i386-pc --recheck <DISK>"
-UBR_MSG["log_dry_menu"]="[dry-run] chroot: grub-mkconfig -o /boot/grub/grub.cfg"
+UBR_MSG["log_dry_menu"]="[dry-run] chroot: regenerate GRUB menu"
 UBR_MSG["log_dry_add"]="[dry-run] append menuentry to"
 UBR_MSG["log_added_entry"]="appended boot entry to %s (backup: %s)"
 
@@ -121,7 +122,7 @@ UBR_MSG["confirm_bios_grub"]="GPT disk %s has no bios_grub partition. Create one
 UBR_MSG["confirm_add"]="Append a new boot entry for %s to %s? Existing GRUB files and menu entries will be kept; a backup will be created."
 
 UBR_MSG["info_install_done"]="GRUB bootloader and boot menu have been repaired. Reboot to verify."
-UBR_MSG["info_menu_done"]="/boot/grub/grub.cfg has been rebuilt (EFI/MBR bootloader untouched). Reboot to verify."
+UBR_MSG["info_menu_done"]="grub.cfg has been rebuilt (EFI/MBR bootloader untouched). Reboot to verify."
 UBR_MSG["info_add_done"]="A new boot entry was appended to the GRUB menu. Existing entries were kept; reboot to verify."
 
 UBR_MSG["usage_header"]="Usage: %s [options]"
@@ -132,7 +133,7 @@ UBR_MSG["usage_options"]="  --root DIR       Use an already-mounted target root 
   --home DEV       /home device to mount under --root/home (with --root)
   --mode MODE      auto | uefi | bios (overrides picker)
   --action ACTION  install | menu | add (add appends a menuentry only)
-  --grub-cfg FILE  grub.cfg to append to for --action add (default: host /boot/grub/grub.cfg)
+  --grub-cfg FILE  grub.cfg to append to for --action add (default: host grub.cfg)
   --disk DEV       Target disk for BIOS mode (default: derived from root partition)
   --ui BACKEND     auto | yad | zenity | cli
   --lang LANG      UI language: en | zh_CN | zh_TW (default: from system locale)
@@ -146,7 +147,7 @@ GUI needs: pacman -S yad  (or zenity)."
 UBR_MSG["inline_mode"]="BOOT MODE - Auto: infer from current boot (recommended); UEFI: write EFI/BOOT/BOOTX64.EFI on ESP\nBIOS/Legacy: write MBR (GPT disks need a bios_grub partition, modifying the partition table)."
 UBR_MSG["inline_action"]="ACTION - Reinstall GRUB + rebuild menu: overwrite ESP/MBR; Rebuild menu only: keep bootloader, regenerate grub.cfg\nAdd boot entry only: keep GRUB and existing menu, append one menuentry."
 UBR_MSG["inline_action2"]="BOTTOM BUTTONS - 'Overwrite repair (select EFI)' runs the install/menu action chosen above; 'Add repair (select EFI)' always appends one boot entry without touching existing GRUB."
-UBR_MSG["inline_cfg"]="ENTRY LOCATION - Used by 'Add boot entry only': Current system = this host's /boot/grub/grub.cfg (boots the other disk)\nTarget system = the mounted system's grub.cfg."
+UBR_MSG["inline_cfg"]="ENTRY LOCATION - Used by 'Add boot entry only': Current system = this host's grub.cfg (boots the other disk)\nTarget system = the mounted system's grub.cfg."
 UBR_MSG["inline_help"]="DETAILS AND WARNINGS - Click the button below for full option explanations, overwrite risks, partition-name checks and safety limits."
 UBR_MSG["btn_overwrite"]="Overwrite repair (select EFI)"
 UBR_MSG["btn_add"]="Add repair (select EFI)"

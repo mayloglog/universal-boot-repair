@@ -4,8 +4,9 @@
 #   ./build.sh            # native package for the current host + portable .tar.zst bundle
 #   ./build.sh --arch     # Arch/Manjaro .pkg.tar.zst (via makepkg)
 #   ./build.sh --deb      # Debian/Ubuntu .deb (via dpkg-deb)
+#   ./build.sh --rpm      # Fedora/RHEL .rpm (via rpmbuild)
 #   ./build.sh --bundle   # portable .tar.zst source bundle + install.sh only
-#   ./build.sh --all      # both native formats + portable bundle
+#   ./build.sh --all      # all native formats + portable bundle
 #
 # All distributable artifacts are written to dist/.
 set -euo pipefail
@@ -13,7 +14,7 @@ cd "$(dirname "$0")"
 
 PKG="universal-boot-repair"
 VER="0.1.0"
-REL="5"
+REL="9"
 DIST="dist"
 mkdir -p "$DIST"
 
@@ -24,6 +25,7 @@ if [[ -f /etc/os-release ]]; then
     case "${ID:-}:${ID_LIKE:-}" in
         *arch*|*manjaro*)                  HOST="arch" ;;
         *debian*|*ubuntu*|*linuxmint*)     HOST="debian" ;;
+        *fedora*|*rhel*|*centos*|*rocky*|*alma*) HOST="fedora" ;;
     esac
 fi
 
@@ -32,10 +34,11 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --arch)   MODE="arch" ;;
         --deb)    MODE="deb" ;;
+        --rpm)    MODE="rpm" ;;
         --bundle) MODE="bundle" ;;
         --all)    MODE="all" ;;
         -h|--help)
-            sed -n '2,10p' "$0"
+            sed -n '2,11p' "$0"
             exit 0 ;;
         *) echo "[build] ERROR: unknown option: $1" >&2; exit 1 ;;
     esac
@@ -47,18 +50,22 @@ build_arch() {
         echo "[build] ERROR: makepkg not found (install pacman on Arch/Manjaro)" >&2
         exit 1
     }
-    echo "[build] building Arch package via makepkg..."
-    makepkg -s --noconfirm -f
+    echo "[build] building Arch package via makepkg (in arch/)..."
+    (cd arch && makepkg -s --noconfirm -f)
     local f
-    for f in "${PKG}"-*.pkg.tar.zst; do
+    for f in arch/"${PKG}"-*.pkg.tar.zst; do
         [[ -f "$f" ]] || continue
         mv -f "$f" "$DIST/"
-        echo "[build] created: $DIST/$f"
+        echo "[build] created: $DIST/${f##*/}"
     done
 }
 
 build_deb() {
-    ./build-deb.sh
+    ./debian/build-deb.sh
+}
+
+build_rpm() {
+    ./fedora/build-rpm.sh
 }
 
 build_bundle() {
@@ -67,8 +74,11 @@ build_bundle() {
         --exclude='./.git' \
         --exclude='./dist' \
         --exclude='./build' \
+        --exclude='./arch/pkg' \
+        --exclude='./arch/src' \
         --exclude='*.pkg.tar.zst' \
         --exclude='*.deb' \
+        --exclude='*.rpm' \
         .
     echo "[build] created: $out"
 }
@@ -76,12 +86,14 @@ build_bundle() {
 case "$MODE" in
     arch)   build_arch ;;
     deb)    build_deb ;;
+    rpm)    build_rpm ;;
     bundle) build_bundle ;;
-    all)    build_arch; build_deb; build_bundle ;;
+    all)    build_arch; build_deb; build_rpm; build_bundle ;;
     auto)
         case "$HOST" in
             arch)   build_arch; build_bundle ;;
             debian) build_deb; build_bundle ;;
+            fedora) build_rpm; build_bundle ;;
             *)
                 echo "[build] WARNING: unknown host distro ($HOST); building portable bundle only" >&2
                 build_bundle ;;

@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Boot Repair
+Name[zh_CN]=启动修复器
+Name[zh_TW]=開機修復器
+GenericName=GRUB Boot Repair
+GenericName[zh_CN]=GRUB 引导修复
+GenericName[zh_TW]=GRUB 開機引導修復
+Comment=Repair GRUB boot loader for another installed Linux system
+Comment[zh_CN]=修复另一块硬盘上已安装 Linux 系统的 GRUB 引导
+Comment[zh_TW]=修復另一顆硬碟上已安裝 Linux 系統的 GRUB 引導
+Exec=boot-repair
+Icon=preferences-system
+Terminal=false
+Categories=System;
+Keywords=grub;boot;repair;efi;bios;linux;
+StartupNotify=true

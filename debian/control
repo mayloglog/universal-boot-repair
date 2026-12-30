@@ -1,5 +1,5 @@
 Package: universal-boot-repair
-Version: 0.1.0-5
+Version: 0.1.0-9
 Section: admin
 Priority: optional
 Architecture: all
@@ -8,5 +8,6 @@ Recommends: zenity, dosfstools, gdisk
 Maintainer: mayloglog <maylog@qq.com>
 Description: Localized GUI/CLI GRUB boot repair helper
  Reinstall GRUB, rebuild the GRUB menu, or append a single boot entry for a
- Linux system on another disk. Supports Arch/Manjaro and Ubuntu/Debian family,
- with a yad/zenity/CLI partition picker and en/zh_CN/zh_TW interface.
+ Linux system on another disk. Supports Arch/Manjaro, Ubuntu/Debian and
+ Fedora/RHEL family, with a yad/zenity/CLI partition picker and
+ en/zh_CN/zh_TW interface.

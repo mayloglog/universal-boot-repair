@@ -1,0 +1,43 @@
+# Maintainer: mayloglog <maylog@qq.com>
+# Build from this source checkout (offline-friendly, for testing):
+#   cd arch && makepkg -si        # or: ../build.sh --arch
+# For a release build, replace source=()/sha256sums=() with a tagged tarball:
+#   source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+#   sha256sums=('SKIP')
+pkgname=universal-boot-repair
+pkgver=0.1.0
+pkgrel=9
+pkgdesc='Universal boot repair helper with localized GUI partition picker (Arch, Debian/Ubuntu, Fedora/RHEL)'
+arch=('any')
+url='https://github.com/mayloglog/universal-boot-repair'
+license=('custom')
+depends=('bash' 'util-linux' 'parted' 'yad' 'os-prober' 'grub')
+optdepends=('zenity: alternative GTK dialogs'
+            'dosfstools: FAT32 ESP maintenance'
+            'gdisk: GPT disk utilities')
+source=()
+sha256sums=()
+
+package() {
+    local root="$startdir/.."
+    local f
+
+    install -Dm755 "$root/boot-repair.sh" "$pkgdir/usr/bin/boot-repair"
+    install -Dm644 "$root/boot-repair.desktop" "$pkgdir/usr/share/applications/boot-repair.desktop"
+
+    for f in "$root"/lib/*.sh; do
+        install -Dm755 "$f" "$pkgdir/usr/share/boot-repair/lib/$(basename "$f")"
+    done
+    for f in "$root"/lib/locale/*.sh; do
+        install -Dm644 "$f" "$pkgdir/usr/share/boot-repair/lib/locale/$(basename "$f")"
+    done
+
+    # All adapters are installed so any host can repair any supported target.
+    install -Dm644 "$root/arch/arch-distro.sh" "$pkgdir/usr/share/boot-repair/arch/arch-distro.sh"
+    install -Dm644 "$root/debian/debian-distro.sh" "$pkgdir/usr/share/boot-repair/debian/debian-distro.sh"
+    install -Dm644 "$root/fedora/fedora-distro.sh" "$pkgdir/usr/share/boot-repair/fedora/fedora-distro.sh"
+
+    install -Dm644 "$root/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm644 "$root/docs/PITFALLS.zh-CN.md" \
+        "$pkgdir/usr/share/doc/$pkgname/PITFALLS.zh-CN.md"
+}

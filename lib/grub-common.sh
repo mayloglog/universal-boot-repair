@@ -10,8 +10,8 @@
 #
 # CHROOT_CMD is set by setup_chroot_env() in boot-repair.sh to either
 # (arch-chroot "$root") or (chroot "$root") with manual bind mounts.
-# UBR_TARGET_FAMILY (arch|debian) comes from lib/distro.sh and adapts GRUB
-# commands and missing-package hints to the target distribution.
+# UBR_TARGET_FAMILY (arch|debian|fedora) comes from lib/distro.sh and adapts
+# GRUB commands, menu paths and missing-package hints to the target distro.
 CHROOT_CMD=()
 if [[ -z "${UBR_TARGET_FAMILY:-}" ]]; then
     # shellcheck source=distro.sh
@@ -94,78 +94,79 @@ ensure_bios_grub() {
 # --removable writes EFI/BOOT/BOOTX64.EFI so the disk boots even if the
 # firmware NVRAM entry was cleared or the disk is moved to another machine.
 # Args: root  [secure_boot=0|1]
-# On Debian/Ubuntu targets with Secure Boot enabled, prefer an already-signed
-# shim from the ESP over an unsigned BOOTX64.EFI that the firmware would reject.
+# Secure Boot shim handling comes from the active platform adapter via
+# ubr_target_secure_boot_script() (see debian/debian-distro.sh).
 install_grub_uefi() {
-    local root="$1" sb="${2:-0}" esp hint
+    local root="$1" sb="${2:-0}" esp hint sb_script install_cmd uefi_script
     esp="$(esp_chroot_dir "$root")" || {
         echo "no FAT32 ESP mounted at ${root}/boot/efi or ${root}/boot" >&2
         echo "mount the ESP first, e.g. mount /dev/sda1 ${root}/boot/efi" >&2
         return 1
     }
     hint="$(ubr_target_grub_hint)"
+    install_cmd="$(ubr_target_grub_install_cmd)"
+    sb_script=""
+    if (( sb == 1 )); then sb_script="$(ubr_target_secure_boot_script)"; fi
+    uefi_script="$(ubr_target_uefi_install_script)"
     if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
     "${CHROOT_CMD[@]}" bash -c '
         set -e
-        esp="$1" sb="$2" family="$3" hint="$4"
-        command -v grub-install >/dev/null || { echo "grub-install missing in target; $hint" >&2; exit 1; }
-        grub-install --target=x86_64-efi --efi-directory="$esp" --removable --recheck
-        if [[ "$family" == "debian" && "$sb" == "1" ]]; then
-            shim=""
-            for p in "$esp/EFI/ubuntu/shimx64.efi" "$esp/EFI/debian/shimx64.efi" \
-                     "$esp/EFI/BOOT/shimx64.efi" "/usr/share/shim-signed/shimx64.efi"; do
-                if [[ -f "$p" ]]; then shim="$p"; break; fi
-            done
-            if [[ -n "$shim" ]]; then
-                cp -f "$shim" "$esp/EFI/BOOT/BOOTX64.EFI"
-                if [[ -f /usr/share/grub/x86_64-efi-signed/grubx64.efi.signed ]]; then
-                    cp -f /usr/share/grub/x86_64-efi-signed/grubx64.efi.signed "$esp/EFI/BOOT/grubx64.efi"
-                fi
-                echo "Secure Boot: installed signed shim to $esp/EFI/BOOT/BOOTX64.EFI" >&2
-            else
-                echo "WARNING: Secure Boot is enabled and no signed shim was found; BOOTX64.EFI may be rejected by firmware" >&2
+        esp="$1" sb="$2" hint="$3" sb_script="$4" install_cmd="$5" uefi_script="$6"
+        if [[ -n "$uefi_script" ]]; then
+            bash -c "$uefi_script" _ "$esp" "$sb" "$hint"
+        else
+            command -v "$install_cmd" >/dev/null || { echo "$install_cmd missing in target; $hint" >&2; exit 1; }
+            "$install_cmd" --target=x86_64-efi --efi-directory="$esp" --removable --recheck
+            if [[ "$sb" == "1" && -n "$sb_script" ]]; then
+                bash -c "$sb_script" _ "$esp"
             fi
         fi
         if [[ ! -f "$esp/EFI/BOOT/BOOTX64.EFI" && -f "$esp/EFI/BOOT/grubx64.efi" ]]; then
             cp "$esp/EFI/BOOT/grubx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
         fi
         [[ -f "$esp/EFI/BOOT/BOOTX64.EFI" ]] || {
-            echo "EFI/BOOT/BOOTX64.EFI missing after grub-install" >&2
+            echo "EFI/BOOT/BOOTX64.EFI missing after GRUB installation" >&2
             exit 1
         }
-    ' _ "$esp" "$sb" "$UBR_TARGET_FAMILY" "$hint"
+    ' _ "$esp" "$sb" "$hint" "$sb_script" "$install_cmd" "$uefi_script"
 }
 
 # Install GRUB for BIOS/Legacy on $disk.
 # Does NOT call ensure_bios_grub automatically; boot-repair.sh asks first.
 install_grub_bios() {
-    local root="$1" disk="$2" hint
+    local root="$1" disk="$2" hint install_cmd
     [[ -b "$disk" ]] || { echo "not a block device: $disk" >&2; return 1; }
     hint="$(ubr_target_grub_hint)"
+    install_cmd="$(ubr_target_grub_install_cmd)"
     if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
     "${CHROOT_CMD[@]}" bash -c '
         set -e
-        disk="$1" hint="$2"
-        command -v grub-install >/dev/null || { echo "grub-install missing in target; $hint" >&2; exit 1; }
-        grub-install --target=i386-pc --recheck "$disk"
-    ' _ "$disk" "$hint"
+        disk="$1" hint="$2" install_cmd="$3"
+        command -v "$install_cmd" >/dev/null || { echo "$install_cmd missing in target; $hint" >&2; exit 1; }
+        "$install_cmd" --target=i386-pc --recheck "$disk"
+    ' _ "$disk" "$hint" "$install_cmd"
 }
 
-# Regenerate /boot/grub/grub.cfg inside the target system.
-# Debian/Ubuntu family prefers update-grub (grub2-common), which honours
-# /etc/default/grub.d snippets; Arch/Manjaro uses grub-mkconfig directly.
+# Regenerate the GRUB menu inside the target system.
+# The actual generator command comes from the active platform adapter via
+# ubr_target_menu_cmd() (update-grub on Debian/Ubuntu, grub-mkconfig on Arch,
+# grub2-mkconfig -o /boot/grub2/grub.cfg on Fedora/RHEL).
 # When prober=1, GRUB_DISABLE_OS_PROBER=false is enabled only for this run and
 # /etc/default/grub is restored afterwards, so other distributions / Windows
 # entries can be added to the menu without leaving permanent config edits.
 rebuild_grub_menu() {
-    local root="$1" prober="${2:-1}" hint prober_hint
+    local root="$1" prober="${2:-1}" hint prober_hint menu_cmd
     hint="$(ubr_target_grub_hint)"
     prober_hint="$(ubr_target_prober_hint)"
+    menu_cmd="$(ubr_target_menu_cmd)"
     if (( ${#CHROOT_CMD[@]} == 0 )); then CHROOT_CMD=(arch-chroot "$root"); fi
     "${CHROOT_CMD[@]}" bash -c '
         set -e
-        prober="$1" family="$2" hint="$3" prober_hint="$4"
-        command -v grub-mkconfig >/dev/null || { echo "grub-mkconfig missing in target; $hint" >&2; exit 1; }
+        prober="$1" hint="$2" prober_hint="$3" menu_cmd="$4"
+        if ! command -v grub2-mkconfig >/dev/null && ! command -v grub-mkconfig >/dev/null && ! command -v update-grub >/dev/null; then
+            echo "grub-mkconfig / grub2-mkconfig missing in target; $hint" >&2
+            exit 1
+        fi
         if [[ "$prober" == "1" ]]; then
             if command -v os-prober >/dev/null; then
                 if [[ -f /etc/default/grub ]]; then
@@ -182,12 +183,8 @@ rebuild_grub_menu() {
                 echo "warning: os-prober not installed in target ($prober_hint to detect Windows/other Linux)" >&2
             fi
         fi
-        if [[ "$family" == "debian" ]] && command -v update-grub >/dev/null; then
-            update-grub
-        else
-            grub-mkconfig -o /boot/grub/grub.cfg
-        fi
-    ' _ "$prober" "$UBR_TARGET_FAMILY" "$hint" "$prober_hint"
+        bash -c "$menu_cmd"
+    ' _ "$prober" "$hint" "$prober_hint" "$menu_cmd"
 }
 
 # Append a single menuentry for the mounted target system to an existing
@@ -219,25 +216,9 @@ append_boot_entry() {
         return 2
     fi
 
-    kernel=""
-    for cand in "$root/boot/vmlinuz-linux" "$root/boot/vmlinuz-linux-lts" "$root/boot/vmlinuz-linux-zen"; do
-        if [[ -f "$cand" ]]; then kernel="${cand##*/}"; break; fi
-    done
-    if [[ -z "$kernel" ]]; then
-        # Ubuntu/Debian: vmlinuz-<ver>-generic; skip signed/backup duplicates.
-        while IFS= read -r cand; do
-            if [[ -f "$root/boot/$cand" ]]; then kernel="$cand"; break; fi
-        done < <(find "$root/boot" -maxdepth 1 -type f -name 'vmlinuz-*' \
-                    ! -name '*.efi.signed' ! -name '*.old' -printf '%f\n' 2>/dev/null | sort -V -r)
-    fi
+    kernel="$(ubr_target_find_kernel "$root" || true)"
     [[ -n "$kernel" ]] || { echo "no vmlinuz-* kernel found in $root/boot" >&2; return 1; }
-
-    base="${kernel#vmlinuz-}"
-    initrd=""
-    for cand in "$root/boot/initramfs-${base}.img" "$root/boot/initrd.img-${base}" \
-                "$root/boot/initramfs-linux.img" "$root/boot/initrd.img"; do
-        if [[ -f "$cand" ]]; then initrd="${cand##*/}"; break; fi
-    done
+    initrd="$(ubr_target_find_initrd "$root" "$kernel" || true)"
     [[ -n "$initrd" ]] || { echo "no initramfs found for $kernel in $root/boot" >&2; return 1; }
 
     os_name="$(. "$root/etc/os-release" 2>/dev/null && printf '%s' "${PRETTY_NAME:-${NAME:-Linux}}" || printf 'Linux')"

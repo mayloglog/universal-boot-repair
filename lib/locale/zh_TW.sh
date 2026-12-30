@@ -8,8 +8,8 @@ UBR_MSG["intro"]="軟體功能：掛載另一顆硬碟上的 Linux，選擇 EFI�
 
 UBR_MSG["help_title"]="操作與開機模式詳細說明及警告"
 UBR_MSG["help_lines"]="三種操作
-1. 重裝 GRUB 開機載入器並重建選單：執行 grub-install（覆寫 EFI/BOOT/BOOTX64.EFI 或磁碟 MBR），再重新產生 /boot/grub/grub.cfg。適用於 GRUB 本身損毀或遺失的情況。
-2. 僅重建 GRUB 選單：不執行 grub-install，不覆寫 EFI 開機檔與 MBR；依 /etc/grub.d 範本重新產生 /boot/grub/grub.cfg，保留原有自動產生的項目並補齊其他系統。手動直接寫入 grub.cfg 的自訂項目會遺失。
+1. 重裝 GRUB 開機載入器並重建選單：執行 GRUB 開機載入器安裝命令（覆寫 EFI/BOOT/BOOTX64.EFI 或磁碟 MBR），再重新產生 grub.cfg。適用於 GRUB 本身損毀或遺失的情況。
+2. 僅重建 GRUB 選單：不執行 GRUB 開機載入器安裝命令，不覆寫 EFI 開機檔與 MBR；依 /etc/grub.d 範本重新產生 grub.cfg，保留原有自動產生的項目並補齊其他系統。手動直接寫入 grub.cfg 的自訂項目會遺失。
 3. 僅新增啟動項目：完全不動現有 GRUB 開機載入器與已有選單內容，只在指定的 grub.cfg 末尾追加一筆新 menuentry（追加前自動備份原檔）。適合 GRUB 已能正常啟動、只需補一筆其他 Linux 啟動項目的情境。
 
 開機模式
@@ -47,8 +47,8 @@ UBR_MSG["action_install"]="重裝 GRUB 開機載入器並重建選單（覆寫 E
 UBR_MSG["action_menu"]="僅重建 GRUB 選單（不動開機載入器，補齊啟動項目）"
 UBR_MSG["action_add"]="僅新增啟動項目（保留現有 GRUB 與選單，只追加一筆）"
 
-UBR_MSG["cfg_host"]="目前系統的 /boot/grub/grub.cfg（可立即啟動另一顆硬碟）"
-UBR_MSG["cfg_target"]="目標系統的 /boot/grub/grub.cfg（保留目標原選單）"
+UBR_MSG["cfg_host"]="目前系統的 grub.cfg（可立即啟動另一顆硬碟）"
+UBR_MSG["cfg_target"]="目標系統的 grub.cfg（保留目標原選單）"
 
 UBR_MSG["scan_title"]="掃描其他作業系統"
 UBR_MSG["scan_running"]="正在本機執行 os-prober..."
@@ -69,7 +69,7 @@ UBR_MSG["cli_prompt_num"]="輸入編號或裝置路徑"
 UBR_MSG["cli_required_mark"]="（必選）"
 UBR_MSG["cli_action_prompt"]="操作 [1=重裝 GRUB 並重建選單 / 2=僅重建選單 / 3=僅新增啟動項目]（預設 1）"
 UBR_MSG["cli_mode_prompt"]="開機模式 [auto/uefi/bios]（預設 auto）"
-UBR_MSG["cli_cfg_prompt"]="啟動項目寫入位置 [1=目前系統 /boot/grub/grub.cfg / 2=目標系統 /boot/grub/grub.cfg]（預設 1）"
+UBR_MSG["cli_cfg_prompt"]="啟動項目寫入位置 [1=目前系統 grub.cfg / 2=目標系統 grub.cfg]（預設 1）"
 UBR_MSG["cli_scan_prompt"]="現在用 os-prober 掃描其他系統？[y/N]"
 
 UBR_MSG["err_no_partitions"]="找不到可掛載分割區"
@@ -86,6 +86,7 @@ UBR_MSG["err_invalid_ui"]="無效的 --ui"
 UBR_MSG["err_invalid_cfg"]="無效的 --grub-cfg"
 UBR_MSG["err_tool_missing"]="缺失（請安裝 util-linux 與 parted）"
 UBR_MSG["err_no_chroot"]="找不到 arch-chroot 或 chroot"
+UBR_MSG["err_no_platform"]="缺少目標發行版對應的平台適配檔"
 UBR_MSG["err_lib_missing"]="找不到函式庫目錄"
 UBR_MSG["err_root_priv_required"]="需要 root 權限；請用 sudo 或 pkexec 重新執行"
 UBR_MSG["err_unknown_opt"]="未知參數（請參閱 --help）"
@@ -97,7 +98,7 @@ UBR_MSG["err_no_kernel"]="目標系統 /boot 中找不到核心或 initramfs，�
 UBR_MSG["err_no_grub_cfg"]="找不到 GRUB 選單檔"
 UBR_MSG["err_entry_exists"]="%s 中已存在該根目錄 UUID 的 boot-repair 啟動項目，未重複新增"
 UBR_MSG["err_cancelled"]="使用者已取消"
-UBR_MSG["err_grub_mkconfig"]="grub-mkconfig 失敗"
+UBR_MSG["err_grub_mkconfig"]="GRUB 選單重建失敗"
 UBR_MSG["err_no_prober_target"]="目標系統未安裝 os-prober（pacman -S os-prober 可偵測 Windows/其他 Linux）"
 UBR_MSG["err_dry_root_guard"]="禁止把目前運作系統的 / 作為修復目標"
 
@@ -109,7 +110,7 @@ UBR_MSG["log_cfg_file"]="GRUB 選單檔"
 UBR_MSG["log_done"]="完成"
 UBR_MSG["log_dry_install_uefi"]="[dry-run] chroot: grub-install --target=x86_64-efi --efi-directory=<ESP> --removable --recheck"
 UBR_MSG["log_dry_install_bios"]="[dry-run] chroot: grub-install --target=i386-pc --recheck <DISK>"
-UBR_MSG["log_dry_menu"]="[dry-run] chroot: grub-mkconfig -o /boot/grub/grub.cfg"
+UBR_MSG["log_dry_menu"]="[dry-run] chroot: 重建 GRUB 選單"
 UBR_MSG["log_dry_add"]="[dry-run] 追加 menuentry 到"
 UBR_MSG["log_added_entry"]="已將啟動項目追加至 %s（備份：%s）"
 
@@ -120,7 +121,7 @@ UBR_MSG["confirm_bios_grub"]="GPT 磁碟 %s 缺少 bios_grub 分割區，是否�
 UBR_MSG["confirm_add"]="為 %s 向 %s 追加新啟動項目？現有 GRUB 與選單項目保持不變，並會先建立備份。"
 
 UBR_MSG["info_install_done"]="GRUB 開機載入器與啟動選單已修復完成，可重新開機驗證。"
-UBR_MSG["info_menu_done"]="已重建 /boot/grub/grub.cfg（未覆寫 EFI/MBR 開機檔），可重新開機驗證。"
+UBR_MSG["info_menu_done"]="已重建 grub.cfg（未覆寫 EFI/MBR 開機檔），可重新開機驗證。"
 UBR_MSG["info_add_done"]="已向 GRUB 選單追加新啟動項目，原有項目保持不變，可重新開機驗證。"
 
 UBR_MSG["usage_header"]="用法：%s [選項]"
@@ -131,7 +132,7 @@ UBR_MSG["usage_options"]="  --root DIR       使用已掛載的目標根目錄�
   --home DEV       配合 --root，將 /home 掛載至 --root/home
   --mode MODE      auto | uefi | bios（覆蓋介面選擇）
   --action ACTION  install | menu | add（add 僅追加啟動項目）
-  --grub-cfg FILE  add 操作追加至的 grub.cfg（預設目前系統 /boot/grub/grub.cfg）
+  --grub-cfg FILE  add 操作追加至的 grub.cfg（預設目前系統 grub.cfg）
   --disk DEV       BIOS 模式目標磁碟（預設由根分割區推導）
   --ui BACKEND     auto | yad | zenity | cli
   --lang LANG      介面語言：en | zh_CN | zh_TW（預設隨系統語言）
@@ -145,7 +146,7 @@ UBR_MSG["usage_footer"]="可從任意 Linux 環境執行，自動透過 pkexec �
 UBR_MSG["inline_mode"]="開機模式 - 自動：依目前啟動方式推斷（建議）；UEFI：寫入 ESP 的 EFI/BOOT/BOOTX64.EFI\nBIOS/Legacy：寫入磁碟 MBR，GPT 磁碟需 bios_grub 分割區（會修改分割區表）。"
 UBR_MSG["inline_action"]="操作 - 重裝 GRUB 開機載入器並重建選單：覆寫 ESP/MBR；僅重建選單：不動開機載入器，依範本重建\n僅新增啟動項目：不動現有 GRUB 與選單，只追加一筆 menuentry。"
 UBR_MSG["inline_action2"]="底部按鈕說明 - 「覆蓋修復（選擇 EFI）」執行上方所選的安裝/重建操作；「新增修復（選擇 EFI）」不動現有 GRUB，只追加啟動項目。"
-UBR_MSG["inline_cfg"]="啟動項目寫入位置 - 僅「新增啟動項目」生效：目前系統 = 本機 /boot/grub/grub.cfg（可立即啟動另一顆硬碟）\n目標系統 = 掛載系統的 /boot/grub/grub.cfg。"
+UBR_MSG["inline_cfg"]="啟動項目寫入位置 - 僅「新增啟動項目」生效：目前系統 = 本機 grub.cfg（可立即啟動另一顆硬碟）\n目標系統 = 掛載系統的 grub.cfg。"
 UBR_MSG["inline_help"]="詳細說明與警告 - 點擊下方按鈕查看三種操作區別、覆寫風險、分割區名稱確認方法與安全邊界。"
 UBR_MSG["btn_overwrite"]="覆蓋修復（選擇 EFI）"
 UBR_MSG["btn_add"]="新增修復（選擇 EFI）"

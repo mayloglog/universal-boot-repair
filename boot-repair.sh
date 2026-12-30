@@ -16,8 +16,8 @@
 # systemd-boot and Windows BCD repair.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Works both from a source checkout (./lib) and from the installed package
-# (/usr/share/boot-repair/lib).
+# Works both from a source checkout (./lib, ./arch, ./debian) and from the
+# installed package (/usr/share/boot-repair/{lib,arch,debian}).
 LIB_DIR="$SCRIPT_DIR/lib"
 if [[ ! -d "$LIB_DIR" ]]; then
     LIB_DIR="/usr/share/boot-repair/lib"
@@ -27,6 +27,14 @@ if [[ ! -d "$LIB_DIR" ]]; then
     exit 1
 fi
 export LIB_DIR
+if [[ -d "$SCRIPT_DIR/arch" && -d "$SCRIPT_DIR/debian" ]]; then
+    UBR_PLATFORM_DIR="$SCRIPT_DIR"
+elif [[ -d /usr/share/boot-repair/arch && -d /usr/share/boot-repair/debian ]]; then
+    UBR_PLATFORM_DIR="/usr/share/boot-repair"
+else
+    UBR_PLATFORM_DIR=""
+fi
+export UBR_PLATFORM_DIR
 
 # Preserve original arguments before the parse loop shifts them away, so
 # automatic elevation can re-run this script with the same options.
@@ -132,8 +140,25 @@ ui_confirm() {
 if (( EUID != 0 )); then
     ELEV_ENV=(env "BOOT_REPAIR_LANG=$UBR_LANG")
     [[ -n "${DISPLAY:-}" ]] && ELEV_ENV+=("DISPLAY=$DISPLAY")
-    [[ -n "${XAUTHORITY:-}" ]] && ELEV_ENV+=("XAUTHORITY=$XAUTHORITY")
+    # pkexec resets HOME to /root, so an empty XAUTHORITY makes root look for
+    # /root/.Xauthority and GTK fails with "Authorization required, but no
+    # authorization protocol specified". Pass the user's Xauthority explicitly.
+    ELEV_XAUTH="${XAUTHORITY:-}"
+    if [[ -z "$ELEV_XAUTH" && -n "${HOME:-}" && -f "$HOME/.Xauthority" ]]; then
+        ELEV_XAUTH="$HOME/.Xauthority"
+    fi
+    [[ -n "$ELEV_XAUTH" ]] && ELEV_ENV+=("XAUTHORITY=$ELEV_XAUTH")
     [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && ELEV_ENV+=("DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
+    # Some X sessions (e.g. Fedora/Cinnamon) authorize local users via
+    # xhost SI:localuser:<user> instead of an Xauthority cookie file. After
+    # pkexec/sudo the caller becomes root, which is not on that list, so GTK
+    # fails with "Authorization required, but no authorization protocol
+    # specified". Grant local root X access before elevating when needed.
+    if [[ -n "${DISPLAY:-}" ]] && command -v xhost >/dev/null 2>&1; then
+        if ! xhost 2>/dev/null | grep -q 'SI:localuser:root'; then
+            xhost +SI:localuser:root >/dev/null 2>&1 || true
+        fi
+    fi
     if [[ -n "${DISPLAY:-}" ]] && command -v pkexec >/dev/null 2>&1; then
         exec pkexec "${ELEV_ENV[@]}" "$0" "${ORIG_ARGS[@]}"
     elif command -v sudo >/dev/null 2>&1; then
@@ -237,6 +262,7 @@ else
 fi
 
 ubr_detect_target_distro "$ROOT"
+ubr_load_platform_adapter "$UBR_TARGET_FAMILY" || die "$(tr err_no_platform)"
 MODE="${OPT_MODE:-$SEL_MODE}"
 ACTION="${OPT_ACTION:-$SEL_ACTION}"
 [[ "$MODE" == auto || "$MODE" == uefi || "$MODE" == bios ]] || die "$(tr err_invalid_mode): $MODE"
@@ -253,8 +279,8 @@ log "$(tr log_mode): $MODE | action: $ACTION | os-prober: $SEL_OSPROBER"
 # Keeps GRUB and every existing menu line intact: only appends a menuentry.
 if [[ "$ACTION" == add ]]; then
     case "${OPT_CFG:-$SEL_CFG}" in
-        host|"")   GRUB_CFG="/boot/grub/grub.cfg" ;;
-        target)    GRUB_CFG="$ROOT/boot/grub/grub.cfg" ;;
+        host|"")   GRUB_CFG="$(ubr_host_grub_cfg)" ;;
+        target)    GRUB_CFG="$ROOT$(ubr_target_grub_cfg_path)" ;;
         /*)        GRUB_CFG="${OPT_CFG:-$SEL_CFG}" ;;
         *)         die "$(tr err_invalid_cfg): $OPT_CFG" ;;
     esac
@@ -291,13 +317,18 @@ fi
 
 if (( DRY_RUN )); then
     if [[ "$ACTION" == install ]]; then
+        grbinst="$(ubr_target_grub_install_cmd)"
         if [[ "$MODE" == uefi ]]; then
-            log "$(tr log_dry_install_uefi)"
+            if [[ -n "$(ubr_target_uefi_install_script)" ]]; then
+                log "[dry-run] chroot: $(ubr_target_grub_install_cmd) UEFI signed shim install (ESP -> EFI/BOOT)"
+            else
+                log "$(tr log_dry_install_uefi | sed "s/grub-install/$grbinst/")"
+            fi
         else
-            log "$(tr log_dry_install_bios)"
+            log "$(tr log_dry_install_bios | sed "s/grub-install/$grbinst/")"
         fi
     fi
-    log "$(tr log_dry_menu)"
+    log "$(tr log_dry_menu): $(ubr_target_menu_cmd)"
     exit 0
 fi
 
@@ -310,7 +341,7 @@ if [[ "$ACTION" == install ]]; then
         SB=0
         if ubr_secure_boot_enabled; then
             SB=1
-            if [[ "$UBR_TARGET_FAMILY" == "debian" ]]; then
+            if [[ "$UBR_TARGET_FAMILY" == "debian" || "$UBR_TARGET_FAMILY" == "fedora" ]]; then
                 ui_info "$(tr warn_secure_boot)"
             fi
         fi

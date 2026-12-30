@@ -16,8 +16,10 @@ if (( EUID != 0 )); then
 fi
 
 PREFIX="${PREFIX:-/usr}"
-LIBDIR="$PREFIX/share/boot-repair/lib"
+DATADIR="$PREFIX/share/boot-repair"
+LIBDIR="$DATADIR/lib"
 DOCDIR="$PREFIX/share/doc/universal-boot-repair"
+APPDIR="$PREFIX/share/applications"
 
 install_deps() {
     if command -v pacman >/dev/null 2>&1; then
@@ -27,6 +29,10 @@ install_deps() {
         echo "[install] installing Debian/Ubuntu dependencies..."
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             bash util-linux parted yad os-prober grub-common grub2-common
+    elif command -v dnf >/dev/null 2>&1; then
+        echo "[install] installing Fedora/RHEL dependencies..."
+        dnf install -y bash util-linux parted yad os-prober \
+            grub2-tools grub2-efi-x64 shim-x64 grub2-pc
     else
         echo "[install] WARNING: no supported package manager found; install yad, os-prober, parted and grub manually" >&2
     fi
@@ -34,12 +40,19 @@ install_deps() {
 
 install_deps
 install -Dm755 boot-repair.sh "$PREFIX/bin/boot-repair"
+install -Dm644 boot-repair.desktop "$APPDIR/boot-repair.desktop"
 for f in lib/*.sh; do
     install -Dm755 "$f" "$LIBDIR/$(basename "$f")"
 done
 for f in lib/locale/*.sh; do
     install -Dm644 "$f" "$LIBDIR/locale/$(basename "$f")"
 done
+install -Dm644 arch/arch-distro.sh "$DATADIR/arch/arch-distro.sh"
+install -Dm644 debian/debian-distro.sh "$DATADIR/debian/debian-distro.sh"
+install -Dm644 fedora/fedora-distro.sh "$DATADIR/fedora/fedora-distro.sh"
 install -Dm644 README.md "$DOCDIR/README.md"
 [[ -f docs/PITFALLS.zh-CN.md ]] && install -Dm644 docs/PITFALLS.zh-CN.md "$DOCDIR/PITFALLS.zh-CN.md"
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APPDIR" >/dev/null 2>&1 || true
+fi
 echo "[install] done: $PREFIX/bin/boot-repair"
