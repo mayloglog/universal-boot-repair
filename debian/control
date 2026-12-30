@@ -1,10 +1,10 @@
 Package: universal-boot-repair
-Version: 0.1.0-9
+Version: 0.1.0-18
 Section: admin
 Priority: optional
 Architecture: all
-Depends: bash, util-linux, parted, yad, os-prober, grub-common, grub2-common
-Recommends: zenity, dosfstools, gdisk
+Depends: bash, util-linux, parted, yad, os-prober, grub-common, grub2-common, python3-gi, gir1.2-gtk-3.0
+Recommends: zenity, dosfstools, gdisk, efibootmgr
 Maintainer: mayloglog <maylog@qq.com>
 Description: Localized GUI/CLI GRUB boot repair helper
  Reinstall GRUB, rebuild the GRUB menu, or append a single boot entry for a

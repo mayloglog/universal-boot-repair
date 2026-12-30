@@ -1,8 +1,10 @@
 # universal-boot-repair（简体中文说明）
 
-> [English](../README.md) | 简体中文 | [本机与测试机踩坑记录](PITFALLS.zh-CN.md)
+> [English](../README.md) | 简体中文 | [用户指南](USER-GUIDE.zh-CN.md) | [本机与测试机踩坑记录](PITFALLS.zh-CN.md)
 
 > **通用启动修复器**：支持 **Arch / Manjaro**、**Ubuntu / Debian / Linux Mint 系**与 **Fedora / RHEL / CentOS / Rocky / AlmaLinux 系**目标系统，可从任意 Linux 环境（Live ISO 或已安装系统）运行。界面支持英语 / 简体中文 / 繁体中文自动切换。LUKS / Btrfs 子卷 / LVM / Windows BCD 尚不支持。
+
+> **灵感与现状**：本工程受到 **BOOTICE** 的 BCD 编辑功能启发，界面布局参考了 **BOOTICE**。**本工程仍需要大量测试，目前仅完善了 UI（及暂存/固化流程）**；写入 EFI 分区、NVRAM 或 `grub.cfg` 前请务必先备份。
 
 ## 它做什么
 
@@ -23,21 +25,30 @@
 
 ## 图形界面
 
+![通用启动修复器英文界面](ui-en.png)
+
+*英文界面：左栏顶部 UEFI/GRUB 切换与「选择 EFI 分区」、BOOTICE 风格启动顺序工具栏、备份/恢复按钮与右侧分区选择修复表单。*
+
 - **功能说明与警告**：表单顶部详细说明软件功能、覆盖 EFI/MBR 的风险，并提示先用磁盘检查工具（GParted、GNOME 磁盘、KDE 分区管理器）或 `lsblk -f` 核对分区具体名称
 - **行内说明**：引导模式、操作、启动项写入位置、详细说明按钮上方均直接显示对应说明文字，不必悬停或打开弹窗即可看到各选项行为
-- **底部两个功能按钮**：「覆盖修复（选择 EFI）」按上方所选操作执行重装引导器或仅重建菜单；「新增修复（选择 EFI）」始终只追加一条启动项、不动现有 GRUB 与菜单。UEFI 模式下要求先选择 EFI 分区
+- **底部仅保留一个安全功能按钮**：「新增修复（选择 EFI）」始终只追加一条启动项、不动现有 GRUB 与菜单。UEFI 模式下要求先选择 EFI 分区。风险较高的「覆盖修复」按钮已移除，重装引导器/重建菜单仅可通过命令行 `--action` 使用
 - **「扫描其他系统」按钮**：一键在本机运行 `os-prober`，弹窗列出检测到的 Windows / 其他 Linux，并在后续重建菜单时启用 `os-prober`；未安装 `os-prober` 时会给出安装提示
+- **左侧 EFI 已有系统列表框**（BOOTICE 风格、只读）：主窗口采用自绘 GTK3 面板（`lib/gtk-panel.py`，PyGObject），左侧常驻显示自动识别的 EFI 分区中已有启动项，右侧为分区选择与修复表单。表单底部的「查看 EFI 已有系统」按钮可查看任意 EFI 分区的同类只读列表（无 PyGObject 降级到 yad 时同样可用）。可识别 Windows Boot Manager 及 BCD 菜单标题、GRUB、Secure Boot shim、systemd-boot `loader/entries`、`grub.cfg` 菜单项、`EFI/BOOT/BOOTX64.EFI` 及匹配的 `efibootmgr` 固件启动项；选中条目后点「属性详情」可查看启动设备、启动分区、GUID、启动文件、系统路径与备注。全程只读，不会修改 EFI 分区内容
+- **BOOTICE 风格启动顺序工具栏**（全部调用原生命令）：「UEFI / GRUB」两个切换按钮位于左栏顶部标题下方、启动项列表正上方（即红框位置）；底部左侧为缩小后的「↑ / ↓ / 默认 / 删除 / 超时 / 更新 GRUB/EFI」，与右侧修复按钮明显分开，对 UEFI 与 GRUB 两个视图均可用。「↑ / ↓ / 默认 / 删除 / 超时」先暂存更改：UEFI 视图调整固件 BootOrder、标记待删除启动项与固件超时；GRUB 视图调整顶层菜单项顺序、默认启动项、标记待删除启动项与 `GRUB_TIMEOUT`。点击「删除」会弹出确认对话框，提示「需要点击更新GRUB/EFI才生效，点击取消即可恢复。」；待删除项以删除线显示在列表末尾，点击对话框「取消」、主窗口「取消」或按 Esc 均可丢弃暂存并恢复。「更新 GRUB/EFI」通过 `efibootmgr -b <编号> -B`（删除）、`efibootmgr -o`、`efibootmgr -t` 固化暂存的 EFI 更改，调用本机 `update-grub` / `grub-mkconfig` / `grub2-mkconfig` 重建 GRUB 菜单，并把暂存的 GRUB 顺序/默认/超时/删除写入 `/etc/default/grub` 与 `grub.cfg`（以菜单标题作为稳定标识，重排后默认项不会错位）。工具栏操作与视图切换不会丢失右侧表单选择。这些按钮只作用于当前运行的本机系统；非 UEFI 或未安装 `efibootmgr` 时 UEFI 视图会给出明确提示
+- **跨盘 EFI 分区选择与 GRUB 启动项编辑**：左栏顶部红框中的「选择 EFI 分区」按钮可选择任意 FAT/FAT32 EFI 分区（包括其它硬盘上的 ESP），并自动同步右侧表单的「EFI 分区」。GRUB 视图随后解析该 ESP 上的真实 `grub.cfg`（Ubuntu/Debian/Fedora 的 ESP 通常只有 `search.fs_uuid` + `configfile` 跳转存根，会自动跟随到目标根分区的 `/boot/grub/grub.cfg`）。**双击 GRUB 列表中的选项**（yad 降级视图使用「编辑启动项」按钮）弹出详情与编辑窗口，可修改菜单标题、`linux` 行、`initrd` 行及其它菜单语句；保存时回写所选目标的 `grub.cfg` 并自动生成 `.ubr-bak` 备份。上移/下移/默认/超时暂存与「更新 GRUB/EFI」同样作用于所选目标，不会重建本机 GRUB 菜单，也不会改动本机的 `/etc/default/grub` 与 `/boot/grub/grub.cfg`
+- **「备份 GRUB/EFI」/「恢复 GRUB/EFI」按钮**：「备份」弹出文件保存框，可把备份存到硬盘任意位置，生成 `.tar.gz` 压缩包，包含 ESP 的 `EFI/` 引导文件、`efibootmgr -v` 与 BootOrder/Timeout 固件快照、GRUB 配置文件（`/etc/default/grub`、`grub.cfg`、`grubenv` 与固化状态）；「恢复」弹出文件读取框，显示备份摘要并二次确认后写回文件（当前版本先另存为 `.ubr-bak`），用原生 `efibootmgr -c` 重建缺失的 `Boot####` 项，再用 `efibootmgr -o` / `-t` 恢复顺序与超时。恢复过程不调用 `update-grub`，避免还原的 `grub.cfg` 被重建覆盖；两者均遵循「选择 EFI 分区」所选目标
 - **「查看详细说明」按钮**：弹出三种操作区别、UEFI/BIOS 细节与警告的完整说明
 - **「启动项写入位置」**：`仅新增启动项` 时可选择写入当前系统的 `grub.cfg`（Arch/Debian 为 `/boot/grub/grub.cfg`、Fedora/RHEL 为 `/boot/grub2/grub.cfg`，可立即引导另一块盘）或目标系统的 `grub.cfg`（保留目标原菜单）
 - 表单自动识别 **新语法 yad（7.x / 15.x，`--field=LABEL:TYPE` + 位置参数默认值）** 与旧版 yad（`:VALUE` 语法），不依赖单一版本号判断
 
 | 后端 | 触发条件 | 体验 |
 |---|---|---|
-| **yad**（推荐） | `DISPLAY` 存在且已装 `yad` | 单个表单完成分区选择、模式/操作选择、扫描按钮与详细说明按钮 |
-| **zenity** | 无 yad 但有 `zenity` | 分步列表依次选择各分区，并提供扫描确认与警告提示 |
+| **自绘 GTK3 面板**（推荐） | `DISPLAY` 存在且已装 `python3-gi` + `gir1.2-gtk-3.0`（Arch/Fedora 为 `python-gobject` + `gtk3`） | 自绘主窗口：左栏顶部 UEFI/GRUB 标签与「选择 EFI 分区」、底部 BOOTICE 工具栏、右侧修复表单、双击 GRUB 项编辑详情 |
+| **yad**（降级 GUI） | 无 PyGObject/GTK3 但有 `yad` | `yad --paned`/`--plug` 分栏表单，UEFI/GRUB 按钮位于底栏最左侧 |
+| **zenity** | 无 GTK3 面板与 yad，但有 `zenity` | 分步列表依次选择各分区，并提供扫描确认与警告提示 |
 | **终端** | 两者都没有（SSH/无头） | 编号列表 + 文本提示，零额外依赖 |
 
-安装包会把 `yad`、`os-prober`、`parted`、`grub`/`grub2-tools` 等运行依赖作为正式依赖自动装上，无需手动补装；无 GUI 时自动降级 zenity / 终端。
+安装包会把 `yad`、`os-prober`、`parted`、`grub`/`grub2-tools`、`python3-gi` / `gir1.2-gtk-3.0`（或 `python-gobject` + `gtk3`）等运行依赖作为正式依赖自动装上，无需手动补装；无 GUI 时自动降级 zenity / 终端。
 
 GUI 后端只负责弹窗与选择，**真正写引导的是 `grub-install` / `grub2-install`、`grub-mkconfig` / `grub2-mkconfig`、`parted`**。
 
@@ -68,10 +79,10 @@ cd universal-boot-repair
 
 | 产物 | 安装方式 | 自动安装的依赖 |
 |---|---|---|
-| `dist/universal-boot-repair-0.1.0-9-any.pkg.tar.zst` | `sudo pacman -U dist/universal-boot-repair-0.1.0-9-any.pkg.tar.zst` | `bash util-linux parted yad os-prober grub` |
-| `dist/universal-boot-repair_0.1.0-9_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.1.0-9_all.deb` | `bash util-linux parted yad os-prober grub-common grub2-common` |
-| `dist/universal-boot-repair-0.1.0-9.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.1.0-9.fc*.noarch.rpm` | `bash util-linux parted yad os-prober grub2-tools`（推荐 `grub2-efi-x64`、`shim-x64`、`grub2-pc`、`zenity`、`dosfstools`、`gdisk`） |
-| `dist/universal-boot-repair-0.1.0-9-any.tar.zst` | 解压后 `./install.sh` | 按宿主自动调用 `pacman` / `apt-get` / `dnf` |
+| `dist/universal-boot-repair-0.1.0-18-any.pkg.tar.zst` | `sudo pacman -U dist/universal-boot-repair-0.1.0-18-any.pkg.tar.zst` | `bash util-linux parted yad os-prober grub` |
+| `dist/universal-boot-repair_0.1.0-18_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.1.0-18_all.deb` | `bash util-linux parted yad os-prober grub-common grub2-common` |
+| `dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `bash util-linux parted yad os-prober grub2-tools`（推荐 `grub2-efi-x64`、`shim-x64`、`grub2-pc`、`zenity`、`dosfstools`、`gdisk`） |
+| `dist/universal-boot-repair-0.1.0-18-any.tar.zst` | 解压后 `./install.sh` | 按宿主自动调用 `pacman` / `apt-get` / `dnf` |
 
 安装后可在桌面**程序菜单**中搜索「Boot Repair / 启动修复器」直接启动（启动器为 `/usr/share/applications/boot-repair.desktop`，点击后会自动弹密码框提权）。命令行入口为 `/usr/bin/boot-repair`，公用库与语言目录位于 `/usr/share/boot-repair/lib/`，平台适配位于 `/usr/share/boot-repair/{arch,debian,fedora}/`，文档位于 `/usr/share/doc/universal-boot-repair/`。
 
@@ -140,8 +151,15 @@ lib/locale/en.sh                # 英语目录（兜底）
 lib/locale/zh_CN.sh             # 简体中文目录
 lib/locale/zh_TW.sh             # 繁体中文目录
 lib/distro.sh                   # 目标发行版识别、平台适配器加载与统一分发
-lib/partition-ui.sh             # 分区扫描、yad/zenity/CLI 选择、挂载与卸载管理
-lib/ui-dialogs.sh               # 扫描其他系统 / 详细说明 按钮弹窗
+lib/gtk-panel.py                # 自绘 GTK3 主窗口（PyGObject），优先 GUI 后端
+lib/partition-ui.sh             # 分区扫描、GTK/yad/zenity/CLI 选择、挂载与卸载管理
+lib/ui-dialogs.sh               # 扫描其他系统 / 详细说明 / EFI 已有系统 按钮弹窗
+lib/efi-scan.sh                 # 只读 EFI 分区启动项扫描器
+lib/backup-restore.sh           # GRUB/EFI 便携备份与恢复（tar.gz + 原生 efibootmgr）
+lib/efi-bootmgr.sh              # 原生 efibootmgr 顺序/默认/删除/超时暂存与固化
+lib/grub-menu.sh                # GRUB 菜单读取、启动项详情与编辑、顺序/默认/超时暂存与固化
+lib/esp-target.sh               # EFI 分区候选枚举与跨盘 GRUB 配置解析
+lib/esp-entry-edit.sh           # yad/zenity 降级路径的 GRUB 启动项编辑对话框
 lib/grub-common.sh              # ESP 探测、bios_grub 补齐、GRUB 安装、追加启动项
 build.sh                        # 一键构建入口（自动识别宿主发行版）
 install.sh                      # 便携 .tar.zst 包安装脚本（自动装依赖）
@@ -153,6 +171,9 @@ debian/control / debian/postinst # .deb 元数据与安装后刷新桌面数据�
 fedora/fedora-distro.sh         # Fedora/RHEL 适配：dnf 提示、grub2-*、/boot/grub2、签名 shim 复用
 fedora/universal-boot-repair.spec # RPM 元数据与自动依赖
 fedora/build-rpm.sh             # Fedora/RHEL .rpm 构建脚本
+docs/USER-GUIDE.md                # 英文用户指南（EFI 设置、手加 GRUB 项、Linux 下加 Windows 启动项）
+docs/USER-GUIDE.zh-CN.md          # 简体中文用户指南
+docs/ui-en.png                    # README 中的英文界面截图
 docs/PITFALLS.zh-CN.md          # 本机与测试机踩坑记录
 README.md
 ```
@@ -168,5 +189,7 @@ README.md
 
 ## 相关文档
 
+- [用户指南](USER-GUIDE.zh-CN.md)（EFI 设置、手加 GRUB 项、从零在 Linux 下加入 Windows 启动项）
+- [User Guide](USER-GUIDE.md)（英文用户指南）
 - [English README](../README.md)（英文主说明）
 - [本机与测试机踩坑记录](PITFALLS.zh-CN.md)

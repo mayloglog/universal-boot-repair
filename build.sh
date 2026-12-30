@@ -14,7 +14,7 @@ cd "$(dirname "$0")"
 
 PKG="universal-boot-repair"
 VER="0.1.0"
-REL="9"
+REL="18"
 DIST="dist"
 mkdir -p "$DIST"
 

@@ -1,8 +1,10 @@
 # universal-boot-repair
 
-> [简体中文说明](docs/README.zh-CN.md) | English | [Troubleshooting notes (zh-CN)](docs/PITFALLS.zh-CN.md)
+> [简体中文说明](docs/README.zh-CN.md) | English | [User Guide](docs/USER-GUIDE.md) | [Troubleshooting notes (zh-CN)](docs/PITFALLS.zh-CN.md)
 
 > **Universal Boot Repair** repairs GRUB for target systems of the **Arch / Manjaro**, **Ubuntu / Debian / Linux Mint** and **Fedora / RHEL / CentOS / Rocky / AlmaLinux** families. It runs from any Linux environment (Live ISO or an installed system) and supports automatic language switching between English, Simplified Chinese and Traditional Chinese. LUKS unlocking, Btrfs subvolume discovery, LVM and Windows BCD repair are not supported yet.
+
+> **Inspiration and status:** This project is inspired by **BOOTICE**'s BCD editing features, and its interface layout references **BOOTICE**. **The project still needs extensive testing; at present only the UI (and its staging / commit workflow) has been completed.** Always back up your EFI partition and GRUB configuration before writing changes.
 
 ## What it does
 
@@ -23,21 +25,30 @@ The boot logic reuses the ESP detection, `bios_grub` fix and `grub-install` argu
 
 ## Graphical interface
 
+![Universal Boot Repair GUI (English)](docs/ui-en.png)
+
+*English UI — UEFI/GRUB tabs and "Select EFI Partition" in the left header, BOOTICE-style boot-order toolbar, Backup / Restore, and the partition selection & repair form.*
+
 - **Description and warnings**: the top of the form explains the tool's purpose, the risk of overwriting EFI/MBR, and reminds you to verify partition names with a disk utility (GParted, GNOME Disks, KDE Partition Manager) or `lsblk -f`.
 - **Inline help**: descriptions for boot mode, operation, boot-entry location and the details button are shown directly in the form — no hovering or popup required.
-- **Two action buttons at the bottom**: **"Overwrite repair (select EFI)"** performs the selected operation (reinstall bootloader or rebuild menu only); **"Add repair (select EFI)"** always appends a single boot entry without touching existing GRUB or its menu. In UEFI mode an EFI partition must be selected first.
+- **One safe action button at the bottom**: **"Add repair (select EFI)"** always appends a single boot entry without touching existing GRUB or its menu. In UEFI mode an EFI partition must be selected first. The risky "Overwrite repair" button has been removed; reinstall/menu rebuild remain available only through the CLI `--action` option.
 - **"Scan other systems" button**: runs `os-prober` on the host, lists detected Windows / other Linux installations in a dialog, and enables `os-prober` for the subsequent menu rebuild; shows an install hint if `os-prober` is missing.
+- **Left EFI boot entries pane (BOOTICE-style, read-only)**: the main window is a self-drawn GTK3 panel (`lib/gtk-panel.py`, PyGObject) split into a permanent left list of boot entries on the detected EFI partition and the right repair form. The **"Inspect EFI boot entries"** button opens the same read-only inspector for any EFI partition (also the fallback when PyGObject is unavailable). Detected sources include Windows Boot Manager (with BCD menu titles), GRUB, Secure Boot shim, systemd-boot `loader/entries`, `grub.cfg` menu entries, `EFI/BOOT/BOOTX64.EFI` and matching `efibootmgr` NVRAM entries. Select an entry and click **Properties** to see its boot device, boot partition, GUID, boot file, system path and note. Nothing on the EFI partition is modified.
+- **BOOTICE-style boot order toolbar** (native commands only): **UEFI / GRUB** toggle buttons sit in the header of the left pane (directly above the entry list) and switch between local UEFI firmware entries (ordered by BootOrder) and the host `grub.cfg` top-level menu entries, both managed by the same **↑ / ↓ / Default / Delete / Timeout / Update GRUB/EFI** toolbar. The compact toolbar sits at the bottom left, separated from the right-aligned repair buttons. **↑ / ↓ / Default / Delete / Timeout** stage changes first in either view: in UEFI view they reorder the firmware BootOrder, mark entries for deletion and set the firmware timeout; in GRUB view they reorder `grub.cfg` menu blocks, set the default entry, mark entries for deletion and set `GRUB_TIMEOUT`. **Delete** asks for confirmation and warns that staged deletions take effect only after clicking **Update GRUB/EFI**; clicking **Cancel** (in the dialog or the main window, or pressing Escape) restores them. **Update GRUB/EFI** commits staged EFI settings via `efibootmgr -b <num> -B` / `efibootmgr -o` / `efibootmgr -t`, rebuilds the host GRUB menu with `update-grub` / `grub2-mkconfig` / `grub-mkconfig`, and applies staged GRUB order/default/timeout/deletions to `/etc/default/grub` and `grub.cfg` (titles are used as stable identifiers, so reordering never leaves the default pointing at the wrong entry). Right-form selections stay intact across all toolbar actions and view switches. These actions affect the currently running machine only; non-UEFI systems or missing `efibootmgr` produce a clear error for the UEFI view.
+- **Cross-disk EFI partition picker & GRUB entry editor**: the **Select EFI Partition** button in the left header lets you choose any FAT/FAT32 EFI partition, including an ESP on another disk. The GRUB view then resolves that ESP's real `grub.cfg` (following Ubuntu/Debian/Fedora stub `search.fs_uuid` / `configfile` entries to the target root partition when needed) and the right form's EFI field is updated automatically. **Double-click a GRUB entry** (or use **Edit entry** in the yad fallback) to inspect and edit its title, `linux` line, `initrd` line and other menu statements; saving writes back to the selected target's `grub.cfg` with a `.ubr-bak` backup. Staged ↑ / ↓ / Default / Timeout and **Update GRUB/EFI** likewise apply to the chosen target without rebuilding the running system's GRUB menu. The host's `/etc/default/grub` and `grub.cfg` are never touched when editing another disk's ESP.
+- **"Backup GRUB/EFI" / "Restore GRUB/EFI" buttons**: **Backup** opens a file-save dialog and writes a portable `.tar.gz` archive anywhere on disk containing the ESP's `EFI/` boot files, a raw `efibootmgr -v` / BootOrder / Timeout snapshot, and GRUB configuration files (`/etc/default/grub`, `grub.cfg`, `grubenv`, saved state). **Restore** opens a file-open dialog, shows the archive summary in a confirmation dialog, then writes files back after saving current versions as `.ubr-bak`, recreates missing `Boot####` NVRAM entries with `efibootmgr -c`, and reapplies `BootOrder` / `Timeout` via `efibootmgr -o` / `-t`. Restore does not call `update-grub`, so the restored `grub.cfg` is not overwritten. Both respect the EFI partition chosen with **Select EFI Partition**.
 - **"View details" button**: opens a full explanation of the three operations, UEFI/BIOS details and warnings.
 - **"Boot entry location"**: for `Add boot entry only`, choose whether to write to the host's `grub.cfg` (`/boot/grub/grub.cfg` on Arch/Debian, `/boot/grub2/grub.cfg` on Fedora/RHEL — lets you boot the other disk immediately) or the target system's `grub.cfg` (keeps the target's original menu).
 - The form auto-detects **new yad syntax** (7.x / 15.x, `--field=LABEL:TYPE` plus positional defaults) and legacy yad (`:VALUE`), without relying on a single version number.
 
 | Backend | When used | Experience |
 |---|---|---|
-| **yad** (recommended) | `DISPLAY` set and `yad` installed | Single form for partition, mode/operation selection, scan button and details button |
-| **zenity** | No yad, but `zenity` installed | Step-by-step partition lists with scan confirmation and warnings |
+| **GTK3 panel** (recommended) | `DISPLAY` set, `python3` + `python3-gi` / `gir1.2-gtk-3.0` (`python-gobject` + `gtk3` on Arch/Fedora) | Self-drawn main window with left-pane header UEFI/GRUB tabs, BOOTICE-style toolbar and right repair form |
+| **yad** (fallback GUI) | No PyGObject/GTK3, but `yad` installed | `yad --paned`/`--plug` split form with UEFI/GRUB buttons in the bottom bar |
+| **zenity** | No GTK3 panel or yad, but `zenity` installed | Step-by-step partition lists with scan confirmation and warnings |
 | **Terminal** | Neither installed (SSH / headless) | Numbered lists and text prompts, zero extra dependencies |
 
-Packages install `yad`, `os-prober`, `parted`, `grub` / `grub2-tools` and other runtime dependencies automatically; when no GUI is available, the tool falls back to zenity or the terminal.
+Packages install `yad`, `os-prober`, `parted`, `grub` / `grub2-tools`, `python3-gi` / `gir1.2-gtk-3.0` (or `python-gobject` + `gtk3`) and other runtime dependencies automatically; when no GUI is available, the tool falls back to zenity or the terminal.
 
 The GUI backend only collects choices — **the actual boot repair is done by `grub-install` / `grub2-install`, `grub-mkconfig` / `grub2-mkconfig` and `parted`**.
 
@@ -68,10 +79,10 @@ cd universal-boot-repair
 
 | Artifact | Install command | Dependencies installed automatically |
 |---|---|---|
-| `dist/universal-boot-repair-0.1.0-9-any.pkg.tar.zst` | `sudo pacman -U dist/universal-boot-repair-0.1.0-9-any.pkg.tar.zst` | `bash util-linux parted yad os-prober grub` |
-| `dist/universal-boot-repair_0.1.0-9_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.1.0-9_all.deb` | `bash util-linux parted yad os-prober grub-common grub2-common` |
-| `dist/universal-boot-repair-0.1.0-9.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.1.0-9.fc*.noarch.rpm` | `bash util-linux parted yad os-prober grub2-tools` (recommends `grub2-efi-x64`, `shim-x64`, `grub2-pc`, `zenity`, `dosfstools`, `gdisk`) |
-| `dist/universal-boot-repair-0.1.0-9-any.tar.zst` | Extract and run `./install.sh` | Calls `pacman` / `apt-get` / `dnf` according to the host |
+| `dist/universal-boot-repair-0.1.0-18-any.pkg.tar.zst` | `sudo pacman -U dist/universal-boot-repair-0.1.0-18-any.pkg.tar.zst` | `bash util-linux parted yad os-prober grub` |
+| `dist/universal-boot-repair_0.1.0-18_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.1.0-18_all.deb` | `bash util-linux parted yad os-prober grub-common grub2-common` |
+| `dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `bash util-linux parted yad os-prober grub2-tools` (recommends `grub2-efi-x64`, `shim-x64`, `grub2-pc`, `zenity`, `dosfstools`, `gdisk`) |
+| `dist/universal-boot-repair-0.1.0-18-any.tar.zst` | Extract and run `./install.sh` | Calls `pacman` / `apt-get` / `dnf` according to the host |
 
 After installation, open the desktop **application menu** and search for **"Boot Repair / 启动修复器"** (`/usr/share/applications/boot-repair.desktop`; clicking it prompts for elevation automatically). The CLI entry point is `/usr/bin/boot-repair`, shared libraries and locales are in `/usr/share/boot-repair/lib/`, platform adapters in `/usr/share/boot-repair/{arch,debian,fedora}/`, and documentation in `/usr/share/doc/universal-boot-repair/`.
 
@@ -140,8 +151,15 @@ lib/locale/en.sh                  # English catalog (fallback)
 lib/locale/zh_CN.sh               # Simplified Chinese catalog
 lib/locale/zh_TW.sh               # Traditional Chinese catalog
 lib/distro.sh                     # Target family detection, adapter loading and unified dispatch
-lib/partition-ui.sh               # Partition scan, yad/zenity/CLI selection, mount/unmount management
-lib/ui-dialogs.sh                 # "Scan other systems" / "View details" dialogs
+lib/gtk-panel.py                  # Self-drawn GTK3 main window (PyGObject), preferred GUI backend
+lib/partition-ui.sh               # Partition scan, GTK/yad/zenity/CLI selection, mount/unmount management
+lib/ui-dialogs.sh                 # "Scan other systems" / "View details" / EFI boot-entry browser dialogs
+lib/efi-scan.sh                   # Read-only EFI partition boot-entry scanner
+lib/backup-restore.sh             # Portable GRUB/EFI backup & restore (tar.gz + native efibootmgr)
+lib/efi-bootmgr.sh                # Native efibootmgr staged order/default/delete/timeout + commit
+lib/grub-menu.sh                  # GRUB menu lister, entry detail/editing, staged order/default/timeout and commit
+lib/esp-target.sh                 # EFI partition picker and cross-disk GRUB config resolver
+lib/esp-entry-edit.sh             # yad/zenity fallback GRUB entry detail editor
 lib/grub-common.sh                # ESP probing, bios_grub fix, GRUB install, boot entry append
 build.sh                          # One-command build entry point (detects host distro)
 install.sh                        # Portable .tar.zst installer (auto-installs dependencies)
@@ -153,8 +171,11 @@ debian/control / debian/postinst  # .deb metadata and desktop database refresh
 fedora/fedora-distro.sh           # Fedora/RHEL adapter: dnf hints, grub2-*, /boot/grub2, signed shim reuse
 fedora/universal-boot-repair.spec # RPM metadata and automatic dependencies
 fedora/build-rpm.sh               # Fedora/RHEL .rpm build script
+docs/USER-GUIDE.md                # English user guide (EFI, GRUB entries, Windows boot entry)
+docs/USER-GUIDE.zh-CN.md          # Simplified Chinese user guide
 docs/README.zh-CN.md              # Simplified Chinese documentation
 docs/PITFALLS.zh-CN.md            # Local and test-machine troubleshooting notes
+docs/ui-en.png                    # English GUI screenshot shown in this README
 README.md                         # This document
 ```
 
@@ -169,5 +190,7 @@ README.md                         # This document
 
 ## Related documentation
 
+- [User Guide](docs/USER-GUIDE.md) (EFI setup, manual GRUB entries, adding a Windows boot entry from Linux)
+- [用户指南](docs/USER-GUIDE.zh-CN.md) (简体中文用户指南)
 - [简体中文说明](docs/README.zh-CN.md) (Simplified Chinese README)
 - [本机与测试机踩坑记录](docs/PITFALLS.zh-CN.md) (Troubleshooting notes, zh-CN)

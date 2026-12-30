@@ -24,15 +24,16 @@ APPDIR="$PREFIX/share/applications"
 install_deps() {
     if command -v pacman >/dev/null 2>&1; then
         echo "[install] installing Arch dependencies..."
-        pacman -S --needed --noconfirm bash util-linux parted yad os-prober grub
+        pacman -S --needed --noconfirm bash util-linux parted yad os-prober grub python-gobject gtk3
     elif command -v apt-get >/dev/null 2>&1; then
         echo "[install] installing Debian/Ubuntu dependencies..."
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            bash util-linux parted yad os-prober grub-common grub2-common
+            bash util-linux parted yad os-prober grub-common grub2-common \
+            python3-gi gir1.2-gtk-3.0
     elif command -v dnf >/dev/null 2>&1; then
         echo "[install] installing Fedora/RHEL dependencies..."
         dnf install -y bash util-linux parted yad os-prober \
-            grub2-tools grub2-efi-x64 shim-x64 grub2-pc
+            grub2-tools grub2-efi-x64 shim-x64 grub2-pc python3-gobject gtk3
     else
         echo "[install] WARNING: no supported package manager found; install yad, os-prober, parted and grub manually" >&2
     fi
@@ -44,6 +45,7 @@ install -Dm644 boot-repair.desktop "$APPDIR/boot-repair.desktop"
 for f in lib/*.sh; do
     install -Dm755 "$f" "$LIBDIR/$(basename "$f")"
 done
+install -Dm755 lib/gtk-panel.py "$LIBDIR/gtk-panel.py"
 for f in lib/locale/*.sh; do
     install -Dm644 "$f" "$LIBDIR/locale/$(basename "$f")"
 done

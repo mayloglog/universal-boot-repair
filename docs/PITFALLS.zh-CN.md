@@ -241,3 +241,41 @@ PY
 
 - **RPM `%prep` 报 `cd: universal-boot-repair-0.1.0: No such file or directory`**：`%setup -q` 默认会进入顶层目录 `%{name}-%{version}`，而 `fedora/build-rpm.sh` 原先直接 `tar -czf ... .` 打包，tar 内只有 `./...` 没有顶层目录。修复：先在临时 `BUILD/${PKG}-${VER}` 目录暂存源码，再 `tar -czf ... -C "$WORK/BUILD" "${PKG}-${VER}"`。
 - **Fedora Cinnamon 提权后 yad 打不开 `:0`（xhost localuser 授权）**：Fedora 45 的 X 会话没有 `/home/a/.Xauthority`（`xauth list` 报文件不存在），`xhost` 输出仅 `SI:localuser:a`，所以 22 端口那套 `XAUTHORITY` 透传在 Fedora 上无效，root 下 `yad` 仍报 `Authorization required, but no authorization protocol specified`。修复：提权前（普通用户上下文）若 `DISPLAY` 非空且 `xhost` 存在，检查并按需执行 `xhost +SI:localuser:root`，然后再 `pkexec`/`sudo`。实测执行后 `wmctrl -l` 出现「通用启动修复器 · 分区选择与修复」窗口，截图确认中文表单完整；截图工具为 `import -window root`（Fedora 自带 ImageMagick），超时需包一层 `timeout` 避免阻塞。
+
+## 三、自绘 GTK3 面板（红框位置 UEFI/GRUB 切换）
+
+- **yad `--plug` 左栏内无法放置按钮（改自绘 GTK3 面板）**：22 端口 `yad 7.2` 下 `--paned`/`--plug` 的左栏 `--list` 插件不渲染 `--button` 或内嵌 `--notebook`，因此无法把「UEFI / GRUB」切换放在左栏顶部红框位置。查阅本地 `yad/src/paned.c` 可知主窗口用 `GtkSocket` + SysV 共享内存（`get_tabs(options.common_data.key, TRUE)`，由 `_YAD_PLUG_KEY` 关联左右 plug 的 XID）吞入子进程窗口，左栏内控件完全由 plug 自身绘制，yad 不会给 plug 追加按钮。解决：新增 `lib/gtk-panel.py`（PyGObject / GTK3）自绘整个主窗口，左栏顶部直接放 UEFI/GRUB 切换按钮，底部左侧放缩小后的 BOOTICE 工具栏，右侧保留修复表单；无 `python3-gi` 时自动降级原 `yad --paned` 表单。
+- **PyGObject GTK3 实测踩坑**：
+  1. 必须先 `gi.require_version("Gdk", "3.0")` 再导入 `Gdk`，否则 Ubuntu 22 上报 `Requiring namespace 'Gdk' version '3.0', but '4.0' is already loaded`；
+  2. `Gtk.Window` 调整初始尺寸方法是 `set_default_size()`，不是 `default_size()`；
+  3. `Gtk.ToggleButton` 隐藏单选圆点是属性 `set_property("draw-indicator", False)`，没有 `set_draw_indicator()` 方法；
+  4. 语言包里的 `efi_bm_ok` / `efi_bm_commit_ok` 等消息含字面 `\\n`，读取配置时统一把 `\\n` 还原为真实换行，否则弹窗显示字面反斜杠 n；
+  5. Bash 向 Python 传配置使用 NUL 分隔的 `key\0value\0` 文件，避免 i18n 文本中的引号、换行与 `|` 破坏转义；表单输出仍用 `|` 分隔、退出码 10/11/1，与 yad 路径共用 `_parse_selection_output()`。
+
+## 四、GRUB 视图的工具栏操作（0.1.0-15）
+
+- **`i18n.sh` 的 `tr()` 翻译函数会遮蔽系统 `/usr/bin/tr`**：`grub-menu.sh` source `i18n.sh` 后直接写 `tr -d '"'` 或 `tr "$UNIT" ','` 会调用翻译函数，把 `-d` 当成消息键，导致 `/etc/default/grub` 的 `GRUB_DEFAULT` / `GRUB_TIMEOUT` 解析成 `-d`、暂存顺序消息输出控制字符 `\x1f`。修复：需要调用外部 `tr` 时一律写 `command tr`；分隔标题列表优先用 `IFS=$'\x1f'; read -r -a` 与 `IFS=,; printf '%s' "${arr[*]}"`，连 `command tr` 都不必用。
+- **GRUB 菜单顺序与默认项不能用数字索引跟踪**：`update-grub` 重建后菜单项数量与索引都可能变化，所以 `grub-menu.sh` 以菜单标题作为 `ORDER` / `DEFAULT` 的稳定标识，固化时先写 `/etc/default/grub`（`GRUB_DEFAULT`、`GRUB_TIMEOUT`）→ 调原生 `update-grub` / `grub2-mkconfig` → 重排生成的 `grub.cfg` 顶层 `menuentry`/`submenu` 块并把 `set default="N"` 修正为新索引。`awk` 解析块时按引号外的 `{` / `}` 计数，且把单层顶层 `if [ ... ]; then` / `fi` 包裹一并作为移动单元，避免把 30_os-prober 的 Windows 条目移出 EFI 条件。`update_grub_defaults` 中仅更新指定字段，未传值时要 `else print` 保留原行，否则会把 `GRUB_DEFAULT` / `GRUB_TIMEOUT` 行删掉。
+- **固化状态持久化到 `/etc/boot-repair-grub.state`**：即使暂存已清空，再次点击「更新 GRUB/EFI」仍会按已固化状态重排 `grub.cfg`，避免一次普通 `update-grub` 把顺序打乱；用户手改 `/etc/default/grub` 后如不再需要该状态可删除此文件。
+
+## 五、跨盘 EFI 分区编辑与 GRUB 启动项详情（0.1.0-16）
+
+- **ESP 上的 `grub.cfg` 多数只是跳转存根**：Ubuntu/Debian/Fedora 的 `/boot/efi/EFI/<vendor>/grub.cfg` 通常只有 `search.fs_uuid <UUID> root`、`set prefix=($root)'/boot/grub'`、`configfile $prefix/grub.cfg` 三行，真正菜单在目标根分区 `/boot/grub/grub.cfg`。`lib/esp-target.sh` 的 `esp_resolve_grub` 先检查 ESP 上是否有真实 `menuentry`/`submenu`；没有则提取 UUID、用 `blkid -U` 找到目标根分区并临时挂载，再解析 `prefix` 定位真实 `grub.cfg`。当目标没有 `/etc/default/grub` 时，`GRUB_DEFAULTS` 必须保持为空，否则会回落到本机 `/etc/default/grub` 并误改本机超时与默认项；此时默认/超时直接写入目标 `grub.cfg` 的 `set default="N"` / `set timeout=N`。
+- **临时挂载路径不能作为跨次调用的配置标识**：`detail` 与 `edit-entry` 分属两次进程调用，每次都会新建 `/tmp/boot-repair-esp.XXXXXX` 挂载点，所以 `CONFIG` 绝对路径必然不匹配。详情输出同时给出相对目标根/ESP 的 `CFG_REL`，保存时按 `CFG_REL` 校验目标一致，避免误写其它文件。
+- **NUL 分隔配置不要经由 bash 命令替换**：`raw="$(<"$file")"` 会丢弃 NUL 字节并报「忽略输入中的 null 字节」，必须用 `while IFS= read -r -d '' key && IFS= read -r -d '' val; do ... done < "$file"` 直接读文件描述符。
+- **编辑 `menuentry` 时保留原有语句顺序**：`linux`/`initrd` 必须留在原位置（Ubuntu 的 `search --set=root` 在 `linux` 之前，挪到块首会导致内核路径解析失败）。`detail` 记录 `LINUX_POS` / `INITRD_POS` 与 `INDENT`，`edit-entry` 按原位置重建块体，只改动用户编辑的字段，差异最小；写前自动备份 `.ubr-bak`。
+- **GTK 下拉列表与设备列表长度必须一致**：`_unit_join "" dev1 dev2` 会产生前导 `\x1f`，Python 侧 `get_list()` 过滤空项后设备数组比标签数组少一项，导致「恢复本机」选项错位选中第一块 ESP。用 `"-"` 作为复位哨兵，Python 侧把 `"-"` 视作恢复本机。
+
+## 六、移除覆盖修复与暂存删除启动项（0.1.0-17）
+
+- **移除高风险「覆盖修复」按钮**：GUI 底部只保留「新增修复（选择 EFI）」与「取消」，重装引导器/重建菜单仅保留命令行 `--action install|menu`。GTK 面板与 yad 降级路径同步去掉退出码 10，三语 `inline_action2` 同步说明。
+- **删除必须走「暂存 → 固化」**：UEFI 视图 `stage-delete` 把 `BootXXXX` 写入 `/tmp/boot-repair-bm-$UID.state` 的 `DELETE=` 字段，列表第 5 列输出 `pending_delete(0|1)`，GTK 面板以删除线 +「待删除」显示；`commit` 时先用原生 `efibootmgr -b <编号> -B` 删除 NVRAM 项，再用 `efibootmgr -o` 写入过滤后的 BootOrder，并拒绝删空所有启动项。GRUB 视图 `stage-delete` 把标题以 `\x1f` 分隔写入 `DELETE=`，`list-tsv` 第 3 列输出删除标记；`commit` 先调用 `update-grub` 重建，再从 `EFFECTIVE_TITLES` 中排除已删标题后重排 `grub.cfg`（顶层 `menuentry`/`submenu` 块自然被移除），并把 `set default="N"` / `GRUB_DEFAULT` 修正为剩余项中的索引，删除标题也在 `SAVED_STATE` 中保留以防下次 `update-grub` 复活 os-prober 条目。
+- **取消必须清理暂存文件**：「需要点击更新GRUB/EFI才生效，点击取消即可恢复」不仅指删除确认对话框的「取消」，也包括主窗口「取消」、关闭窗口与 Esc。GTK 面板为这三个入口统一调用 `efi-bootmgr.sh discard` 与 `grub-menu.sh discard` 删除暂存状态文件；yad 降级路径在退出码 1 时调用 `_bm_discard`。
+- **其它暂存操作不能覆盖 `DELETE=`**：`stage-move` / `stage-default` / `stage-timeout` 保存状态时必须把当前 `PENDING_DELETE` 一并传回 `_state_save` / `_pending_save`，否则先删后移会把删除标记清掉。
+
+## 七、GRUB/EFI 备份与恢复（0.1.0-18）
+
+- **备份内容要覆盖固件与文件两侧**：`lib/backup-restore.sh` 生成便携 `.tar.gz`，包含 `manifest`（TARGET / ESP_DEV / ESP_PARTUUID / 配置相对路径）、`efi-nvram.txt`（`efibootmgr -v` 原始快照）、`efi-info.txt`（BootOrder / Timeout）、`efi-files/EFI/`（ESP 引导文件）与 `grub-files/`（按绝对路径去前导 `/` 存放的 `/etc/default/grub`、`grub.cfg`、`grubenv`、固化状态）。备份使用只读挂载并排除 `*.ubr-bak`，不修改现有文件。
+- **`set -euo pipefail` 下统计文件数会静默退出**：`n_grub="$(find ... | wc -l | command tr -d ' ')"` 在目录不存在时 `find` 返回 1，`pipefail` 使命令替换赋值为 1，触发 `set -e` 直接跳到 EXIT trap，表现为 `inspect` 无输出且退出码 1。改为从 `tar -tzf` 列表统计并加 `|| true`。
+- **PARTUUID 反查要区分整盘、分区号与分区设备**：`_disk_part_of_partuuid` 需同时输出 `<整盘> <分区号> <分区设备>`，否则恢复时用 `read -r dev _` 会拿到整盘 `/dev/nvme0n1` 并尝试挂载整盘报「无法以读写方式挂载」；而 `read -r disk partnum` 会把第三个字段并入 `partnum`。恢复 NVRAM 时必须 `read -r disk partnum _`，并用 `-c -b <编号> -d <整盘> -p <分区号> -L <标题> -l /EFI/...` 调原生 `efibootmgr`。
+- **恢复不要调用 `update-grub`**：直接写回 `grub.cfg` 后若触发菜单重建，还原内容会被模板覆盖；现有文件先另存 `.ubr-bak`，EFI 文件仅在与备份内容不同时才创建 `.ubr-bak`，避免占满 FAT32 ESP。恢复固件项时按 `^BootXXXX\*?[[:space:]]` 判断当前是否已存在，缺失的 `HD(...,GPT,<PARTUUID>,...)/\EFI\...` 项才自动重建，BBS/PciRoot 项给出跳过提示；最后用原生 `efibootmgr -o` / `-t` 恢复顺序与超时。

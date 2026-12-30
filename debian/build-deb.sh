@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 PKG="universal-boot-repair"
 VER="0.1.0"
-REL="9"
+REL="18"
 # Stage on a native Linux filesystem: NTFS/FAT mounts ignore chmod, and
 # dpkg-deb requires the DEBIAN directory to be exactly 0755.
 STAGE_BASE="${TMPDIR:-/tmp}/universal-boot-repair-deb"
@@ -35,6 +35,7 @@ install -m644 boot-repair.desktop "$STAGE/usr/share/applications/boot-repair.des
 for f in lib/*.sh; do
     install -m755 "$f" "$STAGE/usr/share/boot-repair/lib/$(basename "$f")"
 done
+install -m755 lib/gtk-panel.py "$STAGE/usr/share/boot-repair/lib/gtk-panel.py"
 for f in lib/locale/*.sh; do
     install -m644 "$f" "$STAGE/usr/share/boot-repair/lib/locale/$(basename "$f")"
 done
