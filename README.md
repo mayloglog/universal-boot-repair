@@ -6,9 +6,14 @@
 
 > **Inspiration and status:** This project is inspired by **BOOTICE**'s BCD editing features, and its interface layout references **BOOTICE**. **The project still needs extensive testing; at present only the UI (and its staging / commit workflow) has been completed.** Always back up your EFI partition and GRUB configuration before writing changes.
 
-## What it does
+## What can it do?
 
-After mounting another disk's Linux system on the host, **manually pick the EFI partition, root `/`, separate `/boot` and `/home` partitions in the GUI**, then perform one of three operations:
+Once installed on the local machine or running from a Live CD, you can manage GRUB/UEFI visually.
+A typical scenario is **repairing GRUB boot entries overwritten by a Windows automatic update from a Live CD**.
+You can also add Linux partitions from a newly installed disk straight into the current GRUB boot menu.
+Or restore the bootloader for any other system that has lost GRUB unexpectedly.
+
+**Manually pick the EFI partition, root `/`, separate `/boot` and `/home` partitions in the GUI**, then perform one of three operations:
 
 1. **Reinstall the GRUB bootloader and rebuild the menu**: writes GRUB back to the ESP or the disk MBR, then rebuilds `grub.cfg`.
 2. **Rebuild the GRUB menu only (fill in missing entries)**: does NOT run `grub-install` and does NOT overwrite EFI boot files or the MBR; regenerates `grub.cfg` from `/etc/grub.d` templates and uses `os-prober` to add Windows or other Linux entries to the GRUB menu.
