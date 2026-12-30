@@ -36,6 +36,7 @@ for f in lib/*.sh; do
     install -m755 "$f" "$STAGE/usr/share/boot-repair/lib/$(basename "$f")"
 done
 install -m755 lib/gtk-panel.py "$STAGE/usr/share/boot-repair/lib/gtk-panel.py"
+install -m755 lib/gtk-dialogs.py "$STAGE/usr/share/boot-repair/lib/gtk-dialogs.py"
 for f in lib/locale/*.sh; do
     install -m644 "$f" "$STAGE/usr/share/boot-repair/lib/locale/$(basename "$f")"
 done

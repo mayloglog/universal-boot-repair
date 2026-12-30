@@ -1,5 +1,5 @@
 # English message catalog (fallback for universal-boot-repair).
-# Keep values free of '|' and '!' when they appear in yad form fields or combo boxes.
+# Keep values free of '|' when they appear in GTK panel form output or delimited configs.
 
 UBR_MSG["app_name"]="Universal Boot Repair"
 UBR_MSG["form_title"]="Universal Boot Repair - Partition Selection"
@@ -144,7 +144,7 @@ UBR_MSG["usage_options"]="  --root DIR       Use an already-mounted target root 
   --action ACTION  install | menu | add (add appends a menuentry only)
   --grub-cfg FILE  grub.cfg to append to for --action add (default: host grub.cfg)
   --disk DEV       Target disk for BIOS mode (default: derived from root partition)
-  --ui BACKEND     auto | yad | zenity | cli
+  --ui BACKEND     auto | gtk | cli
   --lang LANG      UI language: en | zh_CN | zh_TW (default: from system locale)
   --yes            Skip confirmation prompts
   --allow-running  Allow targeting the running system's own EFI/GRUB (--root /) without the extra warning prompt
@@ -152,7 +152,7 @@ UBR_MSG["usage_options"]="  --root DIR       Use an already-mounted target root 
   -h, --help       Show this help"
 UBR_MSG["usage_footer"]="Runs from any Linux environment; elevates automatically via pkexec or sudo.
 Can repair the running system's own EFI/GRUB or another disk's target; confirms before touching the running system.
-GUI needs: pacman -S yad  (or zenity)."
+GUI needs: PyGObject + GTK3 (Arch: python-gobject gtk3; Debian: python3-gi gir1.2-gtk-3.0; Fedora: python3-gobject gtk3)."
 
 UBR_MSG["inline_mode"]="BOOT MODE - Auto: infer from current boot (recommended); UEFI: write EFI/BOOT/BOOTX64.EFI on ESP\nBIOS/Legacy: write MBR (GPT disks need a bios_grub partition, modifying the partition table)."
 UBR_MSG["inline_action"]="ACTION - Reinstall GRUB + rebuild menu: overwrite ESP/MBR; Rebuild menu only: keep bootloader, regenerate grub.cfg\nAdd boot entry only: keep GRUB and existing menu, append one menuentry."

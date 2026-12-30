@@ -281,3 +281,9 @@ PY
 - **`set -euo pipefail` 下统计文件数会静默退出**：`n_grub="$(find ... | wc -l | command tr -d ' ')"` 在目录不存在时 `find` 返回 1，`pipefail` 使命令替换赋值为 1，触发 `set -e` 直接跳到 EXIT trap，表现为 `inspect` 无输出且退出码 1。改为从 `tar -tzf` 列表统计并加 `|| true`。
 - **PARTUUID 反查要区分整盘、分区号与分区设备**：`_disk_part_of_partuuid` 需同时输出 `<整盘> <分区号> <分区设备>`，否则恢复时用 `read -r dev _` 会拿到整盘 `/dev/nvme0n1` 并尝试挂载整盘报「无法以读写方式挂载」；而 `read -r disk partnum` 会把第三个字段并入 `partnum`。恢复 NVRAM 时必须 `read -r disk partnum _`，并用 `-c -b <编号> -d <整盘> -p <分区号> -L <标题> -l /EFI/...` 调原生 `efibootmgr`。
 - **恢复不要调用 `update-grub`**：直接写回 `grub.cfg` 后若触发菜单重建，还原内容会被模板覆盖；现有文件先另存 `.ubr-bak`，EFI 文件仅在与备份内容不同时才创建 `.ubr-bak`，避免占满 FAT32 ESP。恢复固件项时按 `^BootXXXX\*?[[:space:]]` 判断当前是否已存在，缺失的 `HD(...,GPT,<PARTUUID>,...)/\EFI\...` 项才自动重建，BBS/PciRoot 项给出跳过提示；最后用原生 `efibootmgr -o` / `-t` 恢复顺序与超时。
+
+## 八、统一 GTK3 后端（0.1.0-18）
+
+- **混合后端的隐性成本**：`yad` 7.x/15.x `--field` 语法变化、`!` 分隔符清洗、`FBTN` 命令拼接以及按钮命令硬编码 `--ui yad` 曾导致「查看详细说明」静默失效。主界面已是 PyGObject/GTK3，只要 GUI 能打开就必然具备 `python3-gi + gtk3`，再为辅助弹窗依赖 `yad`/`zenity` 纯属多余的第二种 GUI 依赖。
+- **迁移方案**：新增 `lib/gtk-dialogs.py` 统一提供 info/error/confirm/entry/file/list/efi-browser/entry-edit 弹窗，参数走 argv、结构化行走 stdin（避免 shell 转义与命令行长度问题）；`lib/ui-helper.sh` 做 shell 封装并在无 `DISPLAY`/`python3-gi` 时返回 2 让调用方走终端分支。删除 `partition-ui.sh` 中 `_select_yad`/`_select_zenity` 及约 530 行 yad 专用辅助代码，全部打包脚本补装 `gtk-dialogs.py`，依赖从 `python3-gi + (yad|zenity)` 收敛为 `python3-gi + gtk3`。
+- **兼容与底线**：`--ui yad|zenity` 作为旧别名映射到 `gtk` 不报错；`--ui cli` 与无 GUI 时的终端分支完整保留。`gtk-dialogs.py` 的 `entry-edit` 用 `\x1f` 分隔 4 个字段并把 extra 中的换行转义为字面 `\n`，避免多行 GRUB 菜单语句破坏行协议。

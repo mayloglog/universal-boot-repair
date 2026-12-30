@@ -143,7 +143,7 @@ UBR_MSG["usage_options"]="  --root DIR       使用已挂载的目标根（跳�
   --action ACTION  install | menu | add（add 仅追加启动项）
   --grub-cfg FILE  add 操作追加到的 grub.cfg（默认当前系统 grub.cfg）
   --disk DEV       BIOS 模式目标磁盘（默认由根分区推导）
-  --ui BACKEND     auto | yad | zenity | cli
+  --ui BACKEND     auto | gtk | cli
   --lang LANG      界面语言：en | zh_CN | zh_TW（默认随系统语言）
   --yes            跳过确认框
   --allow-running  允许直接修复当前运行系统自身的 EFI/GRUB（--root /），跳过额外警告确认
@@ -151,7 +151,7 @@ UBR_MSG["usage_options"]="  --root DIR       使用已挂载的目标根（跳�
   -h, --help       显示帮助"
 UBR_MSG["usage_footer"]="可从任意 Linux 环境运行，自动通过 pkexec 或 sudo 提权。
 既可修复本机 EFI/GRUB，也可修复其它盘上的目标系统；操作本机前会额外确认。
-图形界面需要：pacman -S yad（或 zenity）。"
+图形界面需要 PyGObject + GTK3（Arch：python-gobject gtk3；Debian：python3-gi gir1.2-gtk-3.0；Fedora：python3-gobject gtk3）。"
 
 UBR_MSG["inline_mode"]="引导模式 - 自动：按当前启动方式推断（推荐）；UEFI：写入 ESP 的 EFI/BOOT/BOOTX64.EFI\nBIOS/Legacy：写入磁盘 MBR，GPT 盘需 bios_grub 分区（会修改分区表）。"
 UBR_MSG["inline_action"]="操作 - 重装 GRUB 引导器并重建菜单：覆盖 ESP/MBR；仅重建菜单：不动引导器，按模板重建\n仅新增启动项：不动现有 GRUB 与菜单，只追加一条 menuentry。"

@@ -143,7 +143,7 @@ UBR_MSG["usage_options"]="  --root DIR       使用已掛載的目標根目錄�
   --action ACTION  install | menu | add（add 僅追加啟動項目）
   --grub-cfg FILE  add 操作追加至的 grub.cfg（預設目前系統 grub.cfg）
   --disk DEV       BIOS 模式目標磁碟（預設由根分割區推導）
-  --ui BACKEND     auto | yad | zenity | cli
+  --ui BACKEND     auto | gtk | cli
   --lang LANG      介面語言：en | zh_CN | zh_TW（預設隨系統語言）
   --yes            略過確認對話框
   --allow-running  允許直接修復目前運作系統自身的 EFI/GRUB（--root /），略過額外警告確認
@@ -151,7 +151,7 @@ UBR_MSG["usage_options"]="  --root DIR       使用已掛載的目標根目錄�
   -h, --help       顯示說明"
 UBR_MSG["usage_footer"]="可從任意 Linux 環境執行，自動透過 pkexec 或 sudo 提權。
 既可修復本機 EFI/GRUB，也可修復其它顆磁碟上的目標系統；操作本機前會額外確認。
-圖形介面需要：pacman -S yad（或 zenity）。"
+圖形介面需要 PyGObject + GTK3（Arch：python-gobject gtk3；Debian：python3-gi gir1.2-gtk-3.0；Fedora：python3-gobject gtk3）。"
 
 UBR_MSG["inline_mode"]="開機模式 - 自動：依目前啟動方式推斷（建議）；UEFI：寫入 ESP 的 EFI/BOOT/BOOTX64.EFI\nBIOS/Legacy：寫入磁碟 MBR，GPT 磁碟需 bios_grub 分割區（會修改分割區表）。"
 UBR_MSG["inline_action"]="操作 - 重裝 GRUB 開機載入器並重建選單：覆寫 ESP/MBR；僅重建選單：不動開機載入器，依範本重建\n僅新增啟動項目：不動現有 GRUB 與選單，只追加一筆 menuentry。"

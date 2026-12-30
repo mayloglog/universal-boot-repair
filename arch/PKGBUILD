@@ -11,9 +11,8 @@ pkgdesc='Universal boot repair helper with localized GUI partition picker (Arch,
 arch=('any')
 url='https://github.com/mayloglog/universal-boot-repair'
 license=('custom')
-depends=('bash' 'util-linux' 'parted' 'yad' 'os-prober' 'grub' 'python-gobject' 'gtk3')
-optdepends=('zenity: alternative GTK dialogs'
-            'efibootmgr: UEFI boot order management'
+depends=('bash' 'util-linux' 'parted' 'os-prober' 'grub' 'python-gobject' 'gtk3')
+optdepends=('efibootmgr: UEFI boot order management'
             'dosfstools: FAT32 ESP maintenance'
             'gdisk: GPT disk utilities')
 source=()
@@ -30,6 +29,7 @@ package() {
         install -Dm755 "$f" "$pkgdir/usr/share/boot-repair/lib/$(basename "$f")"
     done
     install -Dm755 "$root/lib/gtk-panel.py" "$pkgdir/usr/share/boot-repair/lib/gtk-panel.py"
+    install -Dm755 "$root/lib/gtk-dialogs.py" "$pkgdir/usr/share/boot-repair/lib/gtk-dialogs.py"
     for f in "$root"/lib/locale/*.sh; do
         install -Dm644 "$f" "$pkgdir/usr/share/boot-repair/lib/locale/$(basename "$f")"
     done

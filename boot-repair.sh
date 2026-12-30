@@ -5,10 +5,11 @@
 # already-installed Arch/Manjaro or Ubuntu/Debian-family system on another disk.
 # Runs from ANY Linux environment (Live ISO or an installed system):
 # automatically elevates via pkexec/sudo, lets the user pick EFI, root, /boot
-# and /home partitions in a localized GUI (yad or zenity fallback) or on the
-# terminal, mounts them under a temporary root, and unmounts everything on exit.
+# and /home partitions in a localized GTK3 GUI or on the terminal, mounts them
+# under a temporary root, and unmounts everything on exit.
 #
-# Refuses to touch partitions that the currently running system is using.
+# Warns and asks for confirmation before touching the running system
+# (--allow-running), which is skipped by default.
 # Does NOT touch mkinitcpio, users, sudoers, network or the package set.
 # GRUB_DISABLE_OS_PROBER is enabled only for one GRUB menu rebuild and restored.
 #
@@ -106,37 +107,36 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Legacy --ui yad/zenity are accepted as aliases for gtk.
+[[ "$UI_BACKEND" == yad || "$UI_BACKEND" == zenity ]] && UI_BACKEND="gtk"
 if [[ "$UI_BACKEND" == auto ]]; then
-    if [[ -n "${DISPLAY:-}" ]] && command -v yad >/dev/null 2>&1; then
-        UI_BACKEND="yad"
-    elif [[ -n "${DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
-        UI_BACKEND="zenity"
-    else
-        UI_BACKEND="cli"
-    fi
+    if ui_can_gtk; then UI_BACKEND="gtk"; else UI_BACKEND="cli"; fi
 fi
-[[ "$UI_BACKEND" == yad || "$UI_BACKEND" == zenity || "$UI_BACKEND" == cli ]] || \
+[[ "$UI_BACKEND" == gtk || "$UI_BACKEND" == cli ]] || \
     die "$(tr err_invalid_ui): $UI_BACKEND"
 
 ui_dialog() {
-    local kind="$1" text="$2"
-    if [[ "$UI_BACKEND" == yad || "$UI_BACKEND" == zenity ]]; then
-        "$UI_BACKEND" --"$kind" --title="$(tr app_name)" --text="$text" 2>/dev/null || true
-    else
-        log "$text"
+    local kind="$1" text="$2" rc=0
+    if [[ "$UI_BACKEND" == gtk ]]; then
+        if [[ "$kind" == error ]]; then
+            gd_error "$(tr app_name)" "$text" </dev/null || rc=$?
+        else
+            gd_info "$(tr app_name)" "$text" </dev/null || rc=$?
+        fi
+        (( rc == 0 )) && return 0
     fi
+    log "$text"
 }
 ui_info()    { ui_dialog info "$*"; }
 ui_error()   { ui_dialog error "$*"; printf '[boot-repair] ERROR: %s\n' "$*" >&2; }
 ui_confirm() {
     if (( ASSUME_YES )); then return 0; fi
-    if [[ "$UI_BACKEND" == yad || "$UI_BACKEND" == zenity ]]; then
-        "$UI_BACKEND" --question --title="$(tr app_name)" --text="$1" 2>/dev/null
-    else
-        local ans
-        read -r -p "$1 [y/N] " ans || true
-        [[ "$ans" == y || "$ans" == Y || "$ans" == yes || "$ans" == YES ]]
+    if [[ "$UI_BACKEND" == gtk ]] && gd_confirm "$(tr app_name)" "$1" </dev/null; then
+        return 0
     fi
+    local ans
+    read -r -p "$1 [y/N] " ans || true
+    [[ "$ans" == y || "$ans" == Y || "$ans" == yes || "$ans" == YES ]]
 }
 
 # ---------- automatic elevation ----------

@@ -44,7 +44,7 @@ boot-repair                      # 普通用户直接运行，自动通过 pkexe
 BOOT_REPAIR_LANG=zh_CN boot-repair  # 强制简体中文（或 boot-repair --lang zh_CN）
 ```
 
-装有 PyGObject/GTK3 时使用自绘 GTK3 主面板（README 中的截图）；否则自动降级到 `yad`、`zenity` 或终端界面，底层命令相同。
+装有 PyGObject/GTK3 时使用自绘 GTK3 主面板（README 中的截图），所有辅助弹窗也统一使用 GTK3；无图形环境或缺少 PyGObject/GTK3 时自动降级到终端界面，底层命令相同。
 
 ---
 

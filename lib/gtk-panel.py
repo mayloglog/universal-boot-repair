@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-drawn GTK3 main panel for universal-boot-repair.
 
-Replaces the yad --paned form when PyGObject/GTK3 is available, so the
+Self-drawn GTK3 main window (PyGObject), the sole GUI backend; the
 UEFI / GRUB view switch can be placed directly in the top header of the
 left pane (BOOTICE-style) instead of the bottom button bar.
 
@@ -9,7 +9,7 @@ Configuration is passed as a NUL-delimited key/value file so that localized
 strings, newlines and shell metacharacters need no escaping:
     key1\\0value1\\0key2\\0value2\\0...
 
-On exit, prints the form values joined by '|' (same order as the yad form)
+On exit, prints the form values joined by '|'
 and returns 11 (add) or 1 (cancel). Cancel/Escape discards staged boot
 manager / GRUB changes so staged deletions are restored.
 """
@@ -68,7 +68,7 @@ def parse_nul(raw):
 
 
 def spawn_cmd(cmd):
-    """Launch an auxiliary yad/zenity dialog without blocking the GTK loop."""
+    """Launch an auxiliary GTK3 dialog without blocking the GTK loop."""
     try:
         proc = subprocess.Popen(cmd, shell=True, env=os.environ.copy())
         GLib.child_watch_add(GLib.PRIORITY_DEFAULT, proc.pid, lambda _pid, _status: None)

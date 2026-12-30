@@ -1,5 +1,5 @@
 #!/bin/bash
-# Partition discovery, localized interactive selection (yad / zenity / CLI)
+# Partition discovery, localized interactive selection (GTK3 / CLI)
 # and mount management for universal-boot-repair.
 #
 # Outputs (global variables consumed by boot-repair.sh):
@@ -27,6 +27,8 @@ SEL_CFG="host"
 SEL_OSPROBER=1
 
 _UI_LIB_DIR="${LIB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# shellcheck source=ui-helper.sh
+source "$_UI_LIB_DIR/ui-helper.sh"
 UBR_SCAN_STATE="${UBR_SCAN_STATE:-/tmp/boot-repair-scan-${UID}.state}"
 UBR_ESP_STATE="${UBR_ESP_STATE:-/tmp/boot-repair-esp-${UID}.state}"
 export UBR_SCAN_STATE UBR_ESP_STATE
@@ -55,8 +57,7 @@ scan_partitions() {
         [[ "$type" == "part" ]] || continue
         [[ -n "$fstype" && "$fstype" != "swap" ]] || continue
         if [[ "$name" == /dev/* ]]; then dev="$name"; else dev="/dev/$name"; fi
-        # Strip characters that would break yad '!' lists, zenity columns or
-        # the FBTN command line.
+        # Keep descriptions free of shell/message delimiters.
         label="${label//[|!\']/}"
         desc="${dev}  ${size}  ${fstype}"
         [[ -n "$label" ]] && desc="${desc}  [${label}]"
@@ -85,14 +86,6 @@ _dev_from_desc() {
     return 1
 }
 
-_combo_options() {
-    local out="$(tr none_option)" item
-    for item in "${PART_LABELS[@]}"; do
-        out="${out}!${item}"
-    done
-    printf '%s' "$out"
-}
-
 # Read scan button state set by ui-dialogs.sh --scan.
 _apply_scan_state() {
     local count
@@ -101,24 +94,6 @@ _apply_scan_state() {
         [[ "$count" =~ ^[0-9]+$ ]] || count=0
         (( count > 0 )) && SEL_OSPROBER=1 || SEL_OSPROBER=0
     fi
-}
-
-# Detect yad --field syntax. New yad (7.x / 15.x) uses
-#   --field=LABEL[!TOOLTIP][:TYPE]  with initial values as positional args,
-# while old 0.x uses --field=LABEL:TYPE:VALUE.
-# Prefer capability markers from help/man; fall back to major version.
-_yad_new_syntax() {
-    local text v major
-    text="$(yad --help-form 2>/dev/null; yad --help-all 2>/dev/null)"
-    if grep -q 'LABEL\[!TOOLTIP\]' <<< "$text"; then return 0; fi
-    if command -v man >/dev/null 2>&1; then
-        text="$(man yad 2>/dev/null | col -b 2>/dev/null || true)"
-        if grep -q 'LABEL\[!TOOLTIP\]\[:TYPE\]' <<< "$text"; then return 0; fi
-        if grep -q 'LABEL\[:TYPE\]\[:VALUE\]' <<< "$text"; then return 1; fi
-    fi
-    v="$(yad --version 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -1)"
-    major="${v:-0}"
-    (( major >= 7 ))
 }
 
 # Turn a catalog line (with literal \n break points) into an inline LBL text.
@@ -134,201 +109,6 @@ _efi_target_dev() {
     local dev=""
     [[ -f "$UBR_ESP_STATE" ]] && dev="$(<"$UBR_ESP_STATE")"
     [[ -b "$dev" ]] && printf '%s' "$dev"
-}
-
-# Interactive EFI partition picker for the yad paned fallback.
-_efi_pick_esp() {
-    local out dev edev edesc _erest rc=0
-    local -a args=("$(tr efi_pick_reset)" "")
-    while IFS=$'\t' read -r edev edesc _erest; do
-        [[ -n "$edev" ]] || continue
-        args+=("$edev" "$edesc")
-    done < <("$_UI_LIB_DIR/esp-target.sh" list 2>/dev/null)
-    if command -v yad >/dev/null 2>&1; then
-        out="$(yad --list --title="$(tr efi_pick_title)" \
-            --text="$(tr efi_pick_prompt)" \
-            --column="DEV" --column="$(tr efi_col_title)" \
-            --hide-column=1 --print-column=1 --width=540 --height=320 \
-            --button="$(tr btn_cancel):1" --button="$(tr btn_ok):0" \
-            "${args[@]}" 2>/dev/null)" || rc=$?
-    elif command -v zenity >/dev/null 2>&1; then
-        out="$(zenity --list --title="$(tr efi_pick_title)" \
-            --text="$(tr efi_pick_prompt)" \
-            --column="DEV" --column="$(tr efi_col_title)" \
-            --hide-column=1 "${args[@]}" 2>/dev/null)" || rc=$?
-    else
-        return 0
-    fi
-    (( rc == 0 )) || return 0
-    dev="$(printf '%s' "$out" | head -1)"
-    [[ -b "$dev" ]] || dev=""
-    printf '%s' "$dev" > "$UBR_ESP_STATE"
-}
-
-# Localized message box for the BOOTICE-style boot manager actions.
-_ui_message() {
-    local title="$1" text="$2"
-    if command -v yad >/dev/null 2>&1; then
-        yad --info --title="$title" --text="$text" --width=560 \
-            --button="$(tr btn_close):0" 2>/dev/null || true
-    elif command -v zenity >/dev/null 2>&1; then
-        zenity --info --title="$title" --text="$text" --width=560 2>/dev/null || true
-    else
-        printf '%s\n%s\n' "$title" "$text"
-    fi
-}
-
-# Run one native boot-manager / GRUB action and report its outcome.
-# $1 = script name (efi-bootmgr.sh | grub-menu.sh), $2 = action label, rest = args.
-_bm_run() {
-    local script="$1" label="$2" rc=0 result target
-    target="$(_efi_target_dev)"
-    result="$(UBR_ESP_DEV="$target" "$_UI_LIB_DIR/$script" "${@:3}" 2>&1)" || rc=$?
-    if (( rc == 0 )); then
-        _ui_message "$(tr efi_bm_title)" "$(trf efi_bm_ok "$label" "$result")"
-    else
-        _ui_message "$(tr efi_bm_title)" "$(trf efi_bm_fail "$label" "$result")"
-    fi
-}
-
-# Drop staged EFI / GRUB changes (Cancel) so staged deletions are restored.
-_bm_discard() {
-    "$_UI_LIB_DIR/efi-bootmgr.sh" discard >/dev/null 2>&1 || true
-    UBR_ESP_DEV="$(_efi_target_dev)" "$_UI_LIB_DIR/grub-menu.sh" discard >/dev/null 2>&1 || true
-}
-
-# Stage deletion of one selected boot entry after an explicit confirmation.
-_bm_delete() {
-    local script="$1" sel="$2" rc=0
-    if command -v yad >/dev/null 2>&1; then
-        yad --question --title="$(tr efi_bm_delete_title)" \
-            --text="$(trf efi_bm_delete_prompt "$sel")" \
-            --width=520 --button="$(tr btn_cancel):1" --button="$(tr btn_ok):0" 2>/dev/null || rc=$?
-    elif command -v zenity >/dev/null 2>&1; then
-        zenity --question --title="$(tr efi_bm_delete_title)" \
-            --text="$(trf efi_bm_delete_prompt "$sel")" --width=520 2>/dev/null || rc=$?
-    else
-        return 1
-    fi
-    (( rc == 0 )) || return 0
-    _bm_run "$script" "$(tr efi_bm_delete)" stage-delete "$sel"
-}
-
-# Backup / restore dialogs for the yad paned fallback.
-_backup_dialog() {
-    local path="" rc=0 out
-    if command -v yad >/dev/null 2>&1; then
-        path="$(yad --file --save --title="$(tr backup_title)" \
-            --filename="$HOME/$(tr backup_default_name)" \
-            --button="$(tr btn_cancel):1" --button="$(tr btn_ok):0" 2>/dev/null)" || rc=$?
-    elif command -v zenity >/dev/null 2>&1; then
-        path="$(zenity --file-selection --save --confirm-overwrite \
-            --title="$(tr backup_title)" \
-            --filename="$HOME/$(tr backup_default_name)" 2>/dev/null)" || rc=$?
-    else
-        return 0
-    fi
-    (( rc == 0 && -n "$path" )) || return 0
-    out="$(UBR_ESP_DEV="$(_efi_target_dev)" \
-        "$_UI_LIB_DIR/backup-restore.sh" backup "$path" 2>&1)" || true
-    _ui_message "$(tr backup_title)" "$out"
-}
-
-_restore_dialog() {
-    local path="" rc=0 info confirm=0 out
-    if command -v yad >/dev/null 2>&1; then
-        path="$(yad --file --open --title="$(tr backup_restore_title)" \
-            --file-filter='*.tar.gz *.tgz *.tar' \
-            --button="$(tr btn_cancel):1" --button="$(tr btn_ok):0" 2>/dev/null)" || rc=$?
-    elif command -v zenity >/dev/null 2>&1; then
-        path="$(zenity --file-selection --title="$(tr backup_restore_title)" \
-            --file-filter='*.tar.gz *.tgz *.tar' 2>/dev/null)" || rc=$?
-    else
-        return 0
-    fi
-    (( rc == 0 && -n "$path" )) || return 0
-    info="$(UBR_ESP_DEV="$(_efi_target_dev)" \
-        "$_UI_LIB_DIR/backup-restore.sh" inspect "$path" 2>&1)" || {
-        _ui_message "$(tr backup_restore_title)" "$info"
-        return 0
-    }
-    if command -v yad >/dev/null 2>&1; then
-        yad --question --title="$(tr backup_restore_title)" \
-            --text="$(trf backup_restore_prompt "$info")" \
-            --width=560 --button="$(tr btn_cancel):1" --button="$(tr btn_ok):0" 2>/dev/null || confirm=$?
-    elif command -v zenity >/dev/null 2>&1; then
-        zenity --question --title="$(tr backup_restore_title)" \
-            --text="$(trf backup_restore_prompt "$info")" --width=560 2>/dev/null || confirm=$?
-    else
-        return 0
-    fi
-    (( confirm == 0 )) || return 0
-    out="$(UBR_ESP_DEV="$(_efi_target_dev)" \
-        "$_UI_LIB_DIR/backup-restore.sh" restore "$path" 2>&1)" || true
-    _ui_message "$(tr backup_restore_title)" "$out"
-}
-
-# Commit staged EFI settings, rebuild the host GRUB menu and apply staged
-# GRUB order / default / timeout (native commands only).
-_efi_commit() {
-    local rc=0 result grub_result="" summary target
-    target="$(_efi_target_dev)"
-    # While editing another disk's ESP in GRUB view, never commit staged local
-    # NVRAM changes left over from the UEFI view.
-    result=""
-    if [[ "$LEFT_MODE" == "uefi" || -z "$target" ]]; then
-        result="$("$_UI_LIB_DIR/efi-bootmgr.sh" commit 2>&1)" || rc=$?
-        if (( rc != 0 )); then
-            _ui_message "$(tr efi_bm_commit_title)" "$(trf efi_bm_commit_fail "$result")"
-            return 0
-        fi
-    fi
-    grub_result="$(UBR_ESP_DEV="$target" "$_UI_LIB_DIR/grub-menu.sh" commit 2>&1)" || rc=$?
-    if (( rc != 0 )); then
-        _ui_message "$(tr efi_bm_commit_title)" "$(trf efi_bm_commit_fail "$grub_result")"
-        return 0
-    fi
-    summary="$result"
-    if [[ -n "$grub_result" ]]; then
-        summary+=$'\n'"$grub_result"
-    fi
-    _ui_message "$(tr efi_bm_commit_title)" "$(trf efi_bm_commit_ok "$summary")"
-}
-
-_efi_bm_timeout() {
-    local cur="" ans="" rc=0 title prompt script
-    if [[ "$LEFT_MODE" == "uefi" ]]; then
-        cur="$(efibootmgr 2>/dev/null | sed -n 's/^Timeout:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
-        cur="${cur:-0}"
-        title="$(tr efi_bm_timeout_title)"
-        prompt="$(trf efi_bm_timeout_prompt "$cur")"
-        script="efi-bootmgr.sh"
-    else
-        cur="$(UBR_ESP_DEV="$(_efi_target_dev)" "$_UI_LIB_DIR/grub-menu.sh" current-timeout 2>/dev/null || true)"
-        [[ "$cur" =~ ^[0-9]+$ ]] || cur=0
-        title="$(tr efi_grub_timeout_title)"
-        prompt="$(trf efi_grub_timeout_prompt "$cur")"
-        script="grub-menu.sh"
-    fi
-    if command -v yad >/dev/null 2>&1; then
-        ans="$(yad --entry --title="$title" \
-            --text="$prompt" \
-            --entry-text="$cur" --width=460 \
-            --button="$(tr btn_cancel):1" --button="$(tr btn_ok):0" 2>/dev/null)" || rc=$?
-    elif command -v zenity >/dev/null 2>&1; then
-        ans="$(zenity --entry --title="$title" \
-            --text="$prompt" \
-            --entry-text="$cur" --width=460 2>/dev/null)" || rc=$?
-    else
-        printf '%s\n' "$prompt"
-        read -r ans || rc=1
-    fi
-    (( rc == 0 )) || return 0
-    [[ "$ans" =~ ^[0-9]+$ ]] && (( ans <= 65535 )) || {
-        _ui_message "$(tr efi_bm_title)" "$(trf efi_bm_bad_timeout "$ans")"
-        return 0
-    }
-    _bm_run "$script" "$(tr efi_bm_timeout)" stage-timeout "$ans"
 }
 
 # Build a read-only BOOTICE-style boot entry list for the left pane.
@@ -411,12 +191,10 @@ _build_efi_pane() {
     fi
 }
 
-# Self-drawn GTK3 panel (PyGObject) is preferred when available: unlike yad
-# --plug it lets us place the UEFI/GRUB switch in the red-box header of the
-# left pane. Falls back to the yad paned form on hosts without python3-gi.
+# Self-drawn GTK3 panel (PyGObject); falls back to the terminal UI when
+# python3-gi / GTK3 or a display is unavailable.
 _gtk_available() {
-    [[ -f "$_UI_LIB_DIR/gtk-panel.py" ]] && command -v python3 >/dev/null 2>&1 && \
-        python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' >/dev/null 2>&1
+    [[ -f "$_UI_LIB_DIR/gtk-panel.py" ]] && ui_can_gtk
 }
 
 _unit_join() {
@@ -424,7 +202,7 @@ _unit_join() {
     printf '%s' "$*"
 }
 
-# Shared output parser for the GTK panel and the yad form.
+# Shared output parser for the GTK panel.
 _parse_selection_output() {
     local out="$1" rc="$2"
     local root esp boot home _lm chosen_mode _la chosen_action _lc chosen_cfg _ls _lh _help _le
@@ -458,7 +236,9 @@ _parse_selection_output() {
             [[ -d /sys/firmware/efi ]] && eff="uefi" || eff="bios"
         fi
         if [[ "$eff" == uefi ]]; then
-            yad --error --title="$(tr app_name)" --text="$(tr err_efi_required)" 2>/dev/null || true
+            if ! gd_error "$(tr app_name)" "$(tr err_efi_required)"; then
+                printf '[boot-repair] ERROR: %s\n' "$(tr err_efi_required)" >&2
+            fi
             return 1
         fi
     fi
@@ -600,286 +380,6 @@ _select_gtk() {
     _parse_selection_output "$out" "$rc"
 }
 
-# yad form: mount points + inline descriptions above the red-box items,
-# FBTN buttons for the green-box items, and two action buttons at the bottom.
-# When yad supports --paned/--plug, the EFI boot entry list is docked in a
-# permanent left pane (BOOTICE-style), with intro text moved to the right pane
-# and BOOTICE-style boot order / default / timeout / update-grub actions.
-# Supports both yad >= 15 (positional defaults) and older yad (:VALUE syntax).
-_select_yad() {
-    local opts mode action cfg scan_cmd help_cmd efi_cmd out rc=0 new_syntax=0
-    local use_paned=0 key tmp="" left_pid="" right_pid="" help_text last_out=""
-    local sel_boot="" left_sel="" intro_text="" uefi_btn grub_btn pane_title
-    local -a labels=() types=() defaults=() args=() form_args=() btn_args=()
-    opts="$(_combo_options)"
-    mode="$(tr mode_auto)!$(tr mode_uefi)!$(tr mode_bios)"
-    action="$(tr action_install)!$(tr action_menu)"
-    cfg="$(tr cfg_host)!$(tr cfg_target)"
-    scan_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --scan --ui auto --lang \"$UBR_LANG\""
-    help_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --help --ui auto --lang \"$UBR_LANG\""
-    # Pass the first four fields as candidates; ui-dialogs.sh picks the FAT32
-    # ESP. The button is placed last so %1..%4 can only ever refer to the four
-    # partition combo boxes, regardless of whether yad numbers %N from 0 or 1.
-    efi_cmd="\"$_UI_LIB_DIR/ui-dialogs.sh\" --efi-list '%1' '%2' '%3' '%4' --ui auto --lang \"$UBR_LANG\""
-
-    # Field order is fixed; output values arrive in this same order.
-    _add_field() { labels+=("$1"); types+=("$2"); defaults+=("$3"); }
-    _add_field "$(tr field_root)"     "CB"  "$opts"
-    _add_field "$(tr field_esp)"      "CB"  "$opts"
-    _add_field "$(tr field_boot)"     "CB"  "$opts"
-    _add_field "$(tr field_home)"     "CB"  "$opts"
-    _add_field "$(_inline_label inline_mode)"   "LBL" " "
-    _add_field "$(tr field_mode)"     "CB"  "$mode"
-    _add_field "$(_inline_label inline_action)" "LBL" " "
-    _add_field "$(tr field_action)"   "CB"  "$action"
-    _add_field "$(_inline_label inline_cfg)"    "LBL" " "
-    _add_field "$(tr field_cfg)"      "CB"  "$cfg"
-    _add_field "$(tr btn_scan)"       "FBTN" "$scan_cmd"
-    _add_field "$(_inline_label inline_help)"   "LBL" " "
-    _add_field "$(tr btn_help)"       "FBTN" "$help_cmd"
-    _add_field "$(tr btn_efi_entries)" "FBTN" "$efi_cmd"
-
-    _yad_new_syntax && new_syntax=1
-    form_args=(--form --separator="|")
-    local i
-    for ((i = 0; i < ${#labels[@]}; i++)); do
-        if (( new_syntax )); then
-            form_args+=("--field=${labels[$i]}:${types[$i]}")
-        elif [[ -n "${types[$i]}" ]]; then
-            form_args+=("--field=${labels[$i]}:${types[$i]}:${defaults[$i]}")
-        else
-            form_args+=("--field=${labels[$i]}")
-        fi
-    done
-    if (( new_syntax )); then form_args+=("${defaults[@]}"); fi
-
-    help_text="$(yad --help-all 2>/dev/null)"
-    if grep -q -- '--paned' <<< "$help_text" && grep -q -- '--plug=' <<< "$help_text"; then
-        use_paned=1
-    fi
-
-    if (( ! use_paned )); then
-        btn_args=(--button="$(tr btn_cancel):1" \
-                  --button="$(tr btn_add):11")
-    fi
-
-    while true; do
-        if (( use_paned )); then
-            uefi_btn="$(tr efi_tab_uefi)"
-            grub_btn="$(tr efi_tab_grub)"
-            [[ "$LEFT_MODE" == "uefi" ]] && uefi_btn="$(trf efi_tab_active "$uefi_btn")"
-            [[ "$LEFT_MODE" == "grub" ]] && grub_btn="$(trf efi_tab_active "$grub_btn")"
-            # Left group: UEFI/GRUB switch + compact firmware/GRUB actions.
-            # Right group: cancel / overwrite / add, separated by --buttons-layout=edge.
-            btn_args=(--button="$uefi_btn:30" \
-                      --button="$grub_btn:31" \
-                      --button="$(tr efi_bm_up):20" \
-                      --button="$(tr efi_bm_down):21" \
-                      --button="$(tr efi_bm_default):22" \
-                      --button="$(tr efi_bm_delete):27" \
-                      --button="$(tr efi_bm_timeout):23" \
-                      --button="$(tr efi_bm_update_grub):24" \
-                      --button="$(tr btn_pick_esp):25" \
-                      --button="$(tr efi_bm_edit):26" \
-                      --button="$(tr btn_backup):28" \
-                      --button="$(tr btn_restore):29" \
-                      --button="$(tr btn_cancel):1" \
-                      --button="$(tr btn_add):11")
-            # Restore the right-hand form selections after a toolbar action or
-            # a UEFI/GRUB view switch, so the user never loses their input.
-            if [[ -n "$last_out" ]]; then
-                local -a saved=()
-                IFS='|' read -r -a saved <<< "$last_out"
-                if (( ${#saved[@]} == ${#defaults[@]} )); then
-                    for ((i = 0; i < ${#defaults[@]}; i++)); do
-                        [[ "${types[$i]}" == "CB" && -n "${saved[$i]}" ]] && \
-                            defaults[$i]="${saved[$i]}"
-                    done
-                fi
-            fi
-            # Rebuild form_args with possibly updated combo defaults.
-            form_args=(--form --separator="|")
-            for ((i = 0; i < ${#labels[@]}; i++)); do
-                if (( new_syntax )); then
-                    form_args+=("--field=${labels[$i]}:${types[$i]}")
-                elif [[ -n "${types[$i]}" ]]; then
-                    form_args+=("--field=${labels[$i]}:${types[$i]}:${defaults[$i]}")
-                else
-                    form_args+=("--field=${labels[$i]}")
-                fi
-            done
-            if (( new_syntax )); then form_args+=("${defaults[@]}"); fi
-
-            tmp="$(mktemp -d /tmp/boot-repair-ui.XXXXXX)"
-            key="$$"
-            _build_efi_pane "$tmp" "$LEFT_MODE"
-            intro_text="$(tr intro)"
-            [[ -z "$LEFT_PANE_SUMMARY" ]] || \
-                intro_text="${intro_text}"$'\n'"${LEFT_PANE_SUMMARY}"
-            if [[ "$LEFT_MODE" == "grub" ]]; then
-                pane_title="$(tr efi_grub_title)"
-            else
-                pane_title="$(tr efi_bm_title)"
-            fi
-            local -a left_args=(--plug="$key" --tabnum=1 --list \
-                --column="$(tr efi_col_title)" \
-                --text="$pane_title" --width=380 --no-buttons)
-            left_args+=("${LEFT_PANE_ARGS[@]}")
-            local -a right_args=(--plug="$key" --tabnum=2 --text="$intro_text" \
-                "${form_args[@]}")
-            local -a pane_args=(--paned --key="$key" --orient=hor --splitter=380 \
-                --title="$(tr form_title)" --buttons-layout=edge \
-                --width=1220 --height=720 "${btn_args[@]}")
-            yad "${left_args[@]}" >"$tmp/left.out" 2>/dev/null &
-            left_pid=$!
-            yad "${right_args[@]}" >"$tmp/right.out" 2>/dev/null &
-            right_pid=$!
-            if yad "${pane_args[@]}"; then rc=0; else rc=$?; fi
-            wait "$left_pid" 2>/dev/null || true
-            wait "$right_pid" 2>/dev/null || true
-            left_sel="$(<"$tmp/left.out")"
-            out="$(<"$tmp/right.out")"
-            rm -rf "$tmp"
-            [[ -z "$out" ]] || last_out="$out"
-            sel_boot="$(grep -oE 'Boot[0-9A-Fa-f]{4}' <<< "$left_sel" | head -1 || true)"
-            local tag def_tag sel_grub sel_id script
-            tag="$(tr efi_grub_entry_tag)"
-            def_tag="$(tr efi_bm_default_tag)"
-            sel_grub="${left_sel#"${tag} · "}"
-            sel_grub="${sel_grub% · ${def_tag}}"
-            case "$rc" in
-                30) LEFT_MODE="uefi"; continue ;;
-                31) LEFT_MODE="grub"; continue ;;
-                20|21|22|23|27)
-                    if [[ "$LEFT_MODE" == "uefi" ]]; then
-                        sel_id="$sel_boot"; script="efi-bootmgr.sh"
-                    else
-                        sel_id="$sel_grub"; script="grub-menu.sh"
-                    fi
-                    if (( rc != 23 )) && [[ -z "$sel_id" ]]; then
-                        _ui_message "$(tr efi_bm_title)" "$(tr efi_bm_no_selection)"
-                        continue
-                    fi
-                    case "$rc" in
-                        20) _bm_run "$script" "$(tr efi_bm_up)" stage-move "$sel_id" -1 ;;
-                        21) _bm_run "$script" "$(tr efi_bm_down)" stage-move "$sel_id" 1 ;;
-                        22) _bm_run "$script" "$(tr efi_bm_default)" stage-default "$sel_id" ;;
-                        23) _efi_bm_timeout ;;
-                        27) _bm_delete "$script" "$sel_id" ;;
-                    esac
-                    continue ;;
-                24) _efi_commit; continue ;;
-                28) _backup_dialog; continue ;;
-                29) _restore_dialog; continue ;;
-                25)
-                    _efi_pick_esp
-                    local picked
-                    picked="$(_efi_target_dev)"
-                    if [[ -n "$picked" ]]; then
-                        local j
-                        for ((j = 0; j < ${#PART_LABELS[@]}; j++)); do
-                            if [[ "${PART_LABELS[$j]}" == "$picked  "* ]]; then
-                                defaults[1]="${PART_LABELS[$j]}"
-                                break
-                            fi
-                        done
-                    else
-                        defaults[1]="$(tr none_option)"
-                    fi
-                    continue ;;
-                26)
-                    if [[ "$LEFT_MODE" == "grub" ]]; then
-                        tag="$(tr efi_grub_entry_tag)"
-                        def_tag="$(tr efi_bm_default_tag)"
-                        sel_grub="${left_sel#"${tag} · "}"
-                        sel_grub="${sel_grub% · ${def_tag}}"
-                        [[ -n "$sel_grub" ]] || \
-                            _ui_message "$(tr efi_bm_title)" "$(tr efi_bm_no_selection)"
-                        UBR_ESP_DEV="$(_efi_target_dev)" \
-                            "$_UI_LIB_DIR/esp-entry-edit.sh" "$sel_grub" \
-                            --ui yad --lang "$UBR_LANG" 2>/dev/null || true
-                    else
-                        sel_boot="$(grep -oE 'Boot[0-9A-Fa-f]{4}' <<< "$left_sel" | head -1 || true)"
-                        if [[ -n "$sel_boot" ]]; then
-                            line="$(efibootmgr -v 2>/dev/null | grep -E "^${sel_boot}\\*?[[:space:]]" | head -1 || true)"
-                            _ui_message "$(tr efi_detail_title)" "$(trf efi_detail_body \
-                                "$sel_boot" "${line#* }" "-" "${line#*$'\t'}")"
-                        else
-                            _ui_message "$(tr efi_bm_title)" "$(tr efi_bm_no_selection)"
-                        fi
-                    fi
-                    continue ;;
-                11) break ;;
-                1) _bm_discard; return 1 ;;
-                *) return 1 ;;
-            esac
-        else
-            args=(--form --title="$(tr form_title)" --text="$(tr intro)" \
-                --width=1000 --separator="|" "${form_args[@]}" "${btn_args[@]}")
-            if out="$(yad "${args[@]}" 2>/dev/null)"; then rc=0; else rc=$?; fi
-            break
-        fi
-    done
-
-    (( rc == 11 )) || return 1
-    [[ -n "$out" ]] || return 1
-    _parse_selection_output "$out" "$rc"
-}
-
-# zenity fallback: one --list prompt per mount point.
-_zenity_pick() {
-    local title="$1" required="$2" out
-    local -a args=()
-    if (( ! required )); then
-        args+=(FALSE "none" "$(tr none_option)")
-    fi
-    local i
-    for ((i = 0; i < ${#PART_DEVICES[@]}; i++)); do
-        args+=(FALSE "${PART_DEVICES[$i]}" "${PART_LABELS[$i]}")
-    done
-    out="$(zenity --list --title="$(tr app_name)" --text="$title" \
-        --column="Device" --column="Partition" --hide-column=1 \
-        "${args[@]}" 2>/dev/null || true)"
-    printf '%s' "$out"
-}
-
-_select_zenity() {
-    local out
-    out="$(_zenity_pick "$(tr cli_pick_root)" 1)" || return 1
-    SEL_ROOT="$out"
-    SEL_ESP="$(_zenity_pick "$(tr cli_pick_esp)" 0)" || return 1
-    if [[ -n "$SEL_ESP" ]] && \
-       zenity --question --title="$(tr app_name)" --text="$(tr efi_view_prompt)" 2>/dev/null; then
-        "$_UI_LIB_DIR/ui-dialogs.sh" --efi-list "$SEL_ESP" --ui zenity --lang "$UBR_LANG" || true
-    fi
-    SEL_BOOT="$(_zenity_pick "$(tr cli_pick_boot)" 0)" || return 1
-    SEL_HOME="$(_zenity_pick "$(tr cli_pick_home)" 0)" || return 1
-    out="$(zenity --list --title="$(tr app_name)" --text="$(tr field_action)" \
-        --column="Value" --column="Action" --hide-column=1 \
-        TRUE "install" "$(tr action_install)" \
-        FALSE "menu" "$(tr action_menu)" \
-        FALSE "add" "$(tr action_add)" 2>/dev/null || true)"
-    SEL_ACTION="${out:-install}"
-    out="$(zenity --list --title="$(tr app_name)" --text="$(tr field_mode)" \
-        --column="Value" --column="Mode" --hide-column=1 \
-        TRUE "auto" "$(tr mode_auto)" \
-        FALSE "uefi" "$(tr mode_uefi)" \
-        FALSE "bios" "$(tr mode_bios)" 2>/dev/null || true)"
-    SEL_MODE="${out:-auto}"
-    if [[ "$SEL_ACTION" == "add" ]]; then
-        out="$(zenity --list --title="$(tr app_name)" --text="$(tr field_cfg)" \
-            --column="Value" --column="Target" --hide-column=1 \
-            TRUE "host" "$(tr cfg_host)" \
-            FALSE "target" "$(tr cfg_target)" 2>/dev/null || true)"
-        SEL_CFG="${out:-host}"
-    fi
-    if zenity --question --title="$(tr app_name)" --text="$(tr cli_scan_prompt)" 2>/dev/null; then
-        "$_UI_LIB_DIR/ui-dialogs.sh" --scan --ui zenity --lang "$UBR_LANG" || true
-        _apply_scan_state
-    fi
-    zenity --info --title="$(tr help_title)" --text="$(tr warning_disk_tool)" 2>/dev/null || true
-}
-
 # Plain terminal fallback (SSH / no GUI).
 _cli_pick() {
     local title="$1" required="$2" ans i
@@ -946,10 +446,6 @@ select_partitions() {
     scan_partitions || return 1
     if [[ -n "${DISPLAY:-}" ]] && _gtk_available; then
         _select_gtk
-    elif [[ -n "${DISPLAY:-}" ]] && command -v yad >/dev/null 2>&1; then
-        _select_yad
-    elif [[ -n "${DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
-        _select_zenity
     else
         _select_cli
     fi || return 1

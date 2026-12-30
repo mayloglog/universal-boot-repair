@@ -44,7 +44,7 @@ boot-repair                      # regular user; auto-elevates via pkexec / sudo
 BOOT_REPAIR_LANG=en boot-repair  # force English (or: boot-repair --lang en)
 ```
 
-If PyGObject/GTK3 is present you get the self-drawn GTK3 panel (the screenshot in the README). Without it the tool falls back to `yad`, `zenity`, or a plain terminal UI; the underlying commands are the same.
+If PyGObject/GTK3 is present you get the self-drawn GTK3 panel (the screenshot in the README) and all helper dialogs use GTK3 as well. Without a display or PyGObject/GTK3 the tool falls back to a plain terminal UI; the underlying commands are the same.
 
 ---
 

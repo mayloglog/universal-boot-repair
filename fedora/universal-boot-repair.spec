@@ -11,12 +11,10 @@ BuildArch:      noarch
 Requires:       bash
 Requires:       util-linux
 Requires:       parted
-Requires:       yad
 Requires:       os-prober
 Requires:       grub2-tools
 Requires:       python3-gobject
 Requires:       gtk3
-Recommends:     zenity
 Recommends:     dosfstools
 Recommends:     gdisk
 Recommends:     grub2-efi-x64
@@ -26,7 +24,7 @@ Recommends:     grub2-pc
 %description
 Repair GRUB on another installed Linux system (Arch/Manjaro, Ubuntu/Debian,
 Fedora/RHEL family). Lets the user pick EFI, root, /boot and /home partitions
-in a localized GUI (yad/zenity) or CLI, then reinstall GRUB, regenerate the
+in a localized GTK3 GUI or CLI, then reinstall GRUB, regenerate the
 menu, or append a single boot entry. Refuses to modify the running system.
 
 %prep
@@ -42,6 +40,7 @@ for f in lib/*.sh; do
     install -Dm755 "$f" "%{buildroot}%{_datadir}/boot-repair/lib/$(basename "$f")"
 done
 install -Dm755 lib/gtk-panel.py "%{buildroot}%{_datadir}/boot-repair/lib/gtk-panel.py"
+install -Dm755 lib/gtk-dialogs.py "%{buildroot}%{_datadir}/boot-repair/lib/gtk-dialogs.py"
 for f in lib/locale/*.sh; do
     install -Dm644 "$f" "%{buildroot}%{_datadir}/boot-repair/lib/locale/$(basename "$f")"
 done
