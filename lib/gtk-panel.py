@@ -1026,9 +1026,10 @@ class BootRepairPanel(Gtk.Window):
 
     def _on_rebuild_efi(self, _btn):
         dlg = Gtk.Dialog(
-            title=self.cfg.get("efi_rebuild_title", ""), transient_for=self,
-            flags=Gtk.DialogFlags.MODAL,
+            title=self.cfg.get("efi_rebuild_title", "Rebuild Linux EFI boot loader"),
+            transient_for=self, flags=Gtk.DialogFlags.MODAL,
         )
+        dlg.set_default_size(680, -1)
         dlg.add_buttons(
             self.cfg.get("btn_cancel", "Cancel"), Gtk.ResponseType.CANCEL,
             self.cfg.get("btn_ok", "OK"), Gtk.ResponseType.OK,
@@ -1040,28 +1041,37 @@ class BootRepairPanel(Gtk.Window):
         content.set_margin_top(12)
         content.set_margin_bottom(12)
 
+        intro = Gtk.Label(label=self.cfg.get("efi_rebuild_prompt", ""))
+        intro.set_xalign(0)
+        intro.set_line_wrap(True)
+        content.pack_start(intro, False, False, 0)
+
         def add_row(label_text, widget):
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            row.pack_start(Gtk.Label(label=label_text), False, False, 0)
+            lbl = Gtk.Label(label=label_text)
+            lbl.set_size_request(190, -1)
+            lbl.set_xalign(0)
+            lbl.set_line_wrap(True)
+            row.pack_start(lbl, False, False, 0)
             row.pack_start(widget, True, True, 0)
             content.pack_start(row, False, False, 0)
             return row
 
         src_combo = Gtk.ComboBoxText()
-        src_combo.append("iso", self.cfg.get("efi_rebuild_source_iso", "ISO"))
-        src_combo.append("efi", self.cfg.get("efi_rebuild_source_efi", "EFI"))
+        src_combo.append("iso", self.cfg.get("efi_rebuild_source_iso", "LiveCD / installation ISO image"))
+        src_combo.append("efi", self.cfg.get("efi_rebuild_source_efi", "EFI directory on a real machine / backup"))
         src_combo.set_active(0)
-        add_row(self.cfg.get("efi_rebuild_source_type", ""), src_combo)
+        add_row(self.cfg.get("efi_rebuild_source_type", "EFI source"), src_combo)
 
         src_entry = Gtk.Entry()
-        browse = Gtk.Button(label=self.cfg.get("efi_rebuild_browse_iso", ""))
-        src_row = add_row(self.cfg.get("efi_rebuild_source_path", ""), src_entry)
+        browse = Gtk.Button(label=self.cfg.get("efi_rebuild_browse_iso", "Select ISO"))
+        src_row = add_row(self.cfg.get("efi_rebuild_source_path", "Source path"), src_entry)
         src_row.pack_start(browse, False, False, 0)
         browse.connect("clicked", lambda _b: self._browse_rebuild_source(
             src_entry, src_combo.get_active_id() == "iso"))
         src_combo.connect("changed", lambda _c: browse.set_label(
             self.cfg.get("efi_rebuild_browse_iso" if src_combo.get_active_id() == "iso"
-                         else "efi_rebuild_browse_dir", "")))
+                         else "efi_rebuild_browse_dir", "Browse...")))
 
         esp_combo = Gtk.ComboBoxText()
         idx = -1
@@ -1078,18 +1088,18 @@ class BootRepairPanel(Gtk.Window):
             esp_combo.set_active(idx)
         elif count > 0:
             esp_combo.set_active(0)
-        add_row(self.cfg.get("efi_rebuild_esp_dev", ""), esp_combo)
+        add_row(self.cfg.get("efi_rebuild_esp_dev", "Target EFI partition"), esp_combo)
 
         label_entry = Gtk.Entry(text="linux")
-        add_row(self.cfg.get("efi_rebuild_label", ""), label_entry)
+        add_row(self.cfg.get("efi_rebuild_label", "Boot entry name"), label_entry)
 
         root_entry = Gtk.Entry()
-        add_row(self.cfg.get("efi_rebuild_root", ""), root_entry)
+        add_row(self.cfg.get("efi_rebuild_root", "Mounted Linux root (optional, reinstalls GRUB)"), root_entry)
 
         nvram_chk = Gtk.CheckButton(
-            label=self.cfg.get("efi_rebuild_opt_nvram", ""), active=True)
+            label=self.cfg.get("efi_rebuild_opt_nvram", "Create UEFI NVRAM boot entry"), active=True)
         removable_chk = Gtk.CheckButton(
-            label=self.cfg.get("efi_rebuild_opt_removable", ""), active=True)
+            label=self.cfg.get("efi_rebuild_opt_removable", "Install EFI/BOOT/BOOTX64.EFI fallback"), active=True)
         content.pack_start(nvram_chk, False, False, 0)
         content.pack_start(removable_chk, False, False, 0)
 
