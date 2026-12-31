@@ -1,6 +1,6 @@
 Name:           universal-boot-repair
-Version:        0.1.0
-Release:        18%{?dist}
+Version:        0.2.0
+Release:        1%{?dist}
 Summary:        Universal GRUB boot repair helper with localized GUI
 
 License:        GPL-3.0-or-later
@@ -63,6 +63,11 @@ fi
 %{_docdir}/%{name}/
 
 %changelog
+* Thu Dec 31 2026 mayloglog <maylog@qq.com> - 0.2.0-1
+- Make UEFI entry deletion safe: back up and disable exact ESP boot files to a user-chosen directory outside the ESP, and keep protected files referenced by other NVRAM entries.
+- Add "Rebuild EFI" from LiveCD/host EFI or ISO, with NVRAM entry creation and optional GRUB reinstall.
+- Add a GRUB menu visibility switch, auto-select the real ESP, and prefer detected LiveCD/host EFI sources over ISOs.
+
 * Wed Dec 30 2026 mayloglog <maylog@qq.com> - 0.1.0-18
 - Add "Backup GRUB/EFI" (save dialog) and "Restore GRUB/EFI" (open dialog + confirmation) buttons.
 - Backups are portable .tar.gz archives with ESP EFI/ files, UEFI NVRAM snapshot and GRUB config files; restore saves current files as .ubr-bak and reapplies Boot####/BootOrder/Timeout with native efibootmgr.

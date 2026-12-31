@@ -17,8 +17,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PKG="universal-boot-repair"
-VER="0.1.0"
-REL="18"
+VER="0.2.0"
+REL="1"
 ARCH="${UBR_ARCH:-x86_64}"
 DIST="dist"
 STAGE_BASE="${TMPDIR:-/tmp}/universal-boot-repair-appimage"

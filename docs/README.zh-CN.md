@@ -1,6 +1,6 @@
 # universal-boot-repair（简体中文说明）
 
-> [English](../README.md) | 简体中文 | [用户指南](USER-GUIDE.zh-CN.md) | [本机与测试机踩坑记录](PITFALLS.zh-CN.md)
+> [English](../README.md) | 简体中文 | [用户指南](USER-GUIDE.zh-CN.md) | [EFI 分区清理方法](ESP-CLEANUP.zh-CN.md) | [本机与测试机踩坑记录](PITFALLS.zh-CN.md)
 
 > **通用启动修复器**：支持 **Arch / Manjaro**、**Ubuntu / Debian / Linux Mint 系**与 **Fedora / RHEL / CentOS / Rocky / AlmaLinux 系**目标系统，可从任意 Linux 环境（Live ISO 或已安装系统）运行。界面支持英语 / 简体中文 / 繁体中文自动切换。LUKS / Btrfs 子卷 / LVM / Windows BCD 尚不支持。
 
@@ -42,6 +42,8 @@
 - **BOOTICE 风格启动顺序工具栏**（全部调用原生命令）：「UEFI / GRUB」两个切换按钮位于左栏顶部标题下方、启动项列表正上方（即红框位置）；底部左侧为缩小后的「↑ / ↓ / 默认 / 删除 / 超时 / 更新 GRUB/EFI」，与右侧修复按钮明显分开，对 UEFI 与 GRUB 两个视图均可用。「↑ / ↓ / 默认 / 删除 / 超时」先暂存更改：UEFI 视图调整固件 BootOrder、标记待删除启动项与固件超时；GRUB 视图调整顶层菜单项顺序、默认启动项、标记待删除启动项与 `GRUB_TIMEOUT`。点击「删除」会弹出确认对话框，提示「需要点击更新GRUB/EFI才生效，点击取消即可恢复。」；待删除项以删除线显示在列表末尾，点击对话框「取消」、主窗口「取消」或按 Esc 均可丢弃暂存并恢复。「更新 GRUB/EFI」通过 `efibootmgr -b <编号> -B`（删除）、`efibootmgr -o`、`efibootmgr -t` 固化暂存的 EFI 更改，调用本机 `update-grub` / `grub-mkconfig` / `grub2-mkconfig` 重建 GRUB 菜单，并把暂存的 GRUB 顺序/默认/超时/删除写入 `/etc/default/grub` 与 `grub.cfg`（以菜单标题作为稳定标识，重排后默认项不会错位）。工具栏操作与视图切换不会丢失右侧表单选择。这些按钮只作用于当前运行的本机系统；非 UEFI 或未安装 `efibootmgr` 时 UEFI 视图会给出明确提示。GRUB 视图在列表上方提供「隐藏 GRUB 菜单」开关，用于切换 `GRUB_TIMEOUT_STYLE`（`hidden` / `menu`），拨动后同样需要点击「更新 GRUB/EFI」才生效（关闭隐藏时会确保超时不为 0，保证开机看到选择界面）。同理，UEFI 视图的删除操作也必须在 UEFI 视图下点击「更新 GRUB/EFI」才会真正写入 NVRAM
 - **跨盘 EFI 分区选择与 GRUB 启动项编辑**：左栏顶部红框中的「选择 EFI 分区」按钮可选择任意 FAT/FAT32 EFI 分区（包括其它硬盘上的 ESP），并自动同步右侧表单的「EFI 分区」。GRUB 视图随后解析该 ESP 上的真实 `grub.cfg`（Ubuntu/Debian/Fedora 的 ESP 通常只有 `search.fs_uuid` + `configfile` 跳转存根，会自动跟随到目标根分区的 `/boot/grub/grub.cfg`）。**双击 GRUB 列表中的选项**弹出详情与编辑窗口，可修改菜单标题、`linux` 行、`initrd` 行及其它菜单语句；保存时回写所选目标的 `grub.cfg` 并自动生成 `.ubr-bak` 备份。上移/下移/默认/超时暂存与「更新 GRUB/EFI」同样作用于所选目标，不会重建本机 GRUB 菜单，也不会改动本机的 `/etc/default/grub` 与 `/boot/grub/grub.cfg`
 - **「备份 GRUB/EFI」/「恢复 GRUB/EFI」按钮**：「备份」弹出文件保存框，可把备份存到硬盘任意位置，生成 `.tar.gz` 压缩包，包含 ESP 的 `EFI/` 引导文件、`efibootmgr -v` 与 BootOrder/Timeout 固件快照、GRUB 配置文件（`/etc/default/grub`、`grub.cfg`、`grubenv` 与固化状态）；「恢复」弹出文件读取框，显示备份摘要并二次确认后写回文件（当前版本先另存为 `.ubr-bak`），用原生 `efibootmgr -c` 重建缺失的 `Boot####` 项，再用 `efibootmgr -o` / `-t` 恢复顺序与超时。恢复过程不调用 `update-grub`，避免还原的 `grub.cfg` 被重建覆盖；两者均遵循「选择 EFI 分区」所选目标（仅指文件，NVRAM 固件项属于当前运行的本机，恢复时始终由本机 `efibootmgr` 写入）
+- **「重建 EFI」按钮**：当固件启动项丢失（如 EFI 分区被误清）时恢复 Linux 引导。默认自动选用检测到的 LiveCD / 宿主机 EFI 来源（可改选其它 EFI 目录、备份或安装 ISO），把引导文件复制并 SHA-256 校验后写入所选 ESP 的 `EFI/<启动项名称>/`，安装通用 `EFI/BOOT/BOOTX64.EFI`（原有文件先另存 `.ubr-bak-*`），再用 `efibootmgr -c` 重建 NVRAM 启动项；可选填写已挂载的 Linux 根目录以 chroot 重装 GRUB。全程不删除 ESP 上已有文件
+- **删除 UEFI 启动项时的 ESP 防护**：UEFI 视图存在待删除项时，点击「更新 GRUB/EFI」会询问是否同时把这些 NVRAM 项精确指向的 ESP 引导文件备份并移出；备份目录由 GTK 文件夹选择对话框在 ESP 之外自行指定，先复制并 SHA-256 校验再删除。这样可防止部分主板重启时重扫 ESP 复活已删启动项，同时按精确路径与「其它启动项仍引用文件」保护集避免误伤其它系统
 - **「查看详细说明」按钮**：弹出三种操作区别、UEFI/BIOS 细节与警告的完整说明
 - **「启动项写入位置」**：`仅新增启动项` 时可选择写入当前系统的 `grub.cfg`（Arch/Debian 为 `/boot/grub/grub.cfg`、Fedora/RHEL 为 `/boot/grub2/grub.cfg`，可立即引导另一块盘）或目标系统的 `grub.cfg`（保留目标原菜单）
 - 所有图形界面（主面板、详细说明、扫描结果、EFI 启动项浏览、GRUB 启动项编辑、确认框与文件选择框）统一采用 GTK3 后端（`lib/gtk-panel.py` + `lib/gtk-dialogs.py`），不再依赖 `yad` 或 `zenity`
@@ -83,11 +85,11 @@ cd universal-boot-repair
 
 | 产物 | 安装方式 | 自动安装的依赖 |
 |---|---|---|
-| `dist/universal-boot-repair-0.1.0-18-any.pkg.tar.zst` | `sudo pacman -U dist/universal-boot-repair-0.1.0-18-any.pkg.tar.zst` | `bash util-linux parted os-prober grub python-gobject gtk3` |
-| `dist/universal-boot-repair_0.1.0-18_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.1.0-18_all.deb` | `bash util-linux parted os-prober grub-common grub2-common python3-gi gir1.2-gtk-3.0` |
-| `dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.1.0-18.fc*.noarch.rpm` | `bash util-linux parted os-prober grub2-tools python3-gobject gtk3`（推荐 `grub2-efi-x64`、`shim-x64`、`grub2-pc`、`dosfstools`、`gdisk`） |
-| `dist/universal-boot-repair-0.1.0-18-any.tar.zst` | 解压后 `./install.sh` | 按宿主自动调用 `pacman` / `apt-get` / `dnf` |
-| `dist/universal-boot-repair-0.1.0-18-x86_64.AppImage` | `chmod +x` 后直接运行（免安装、免联网、免 FUSE） | 自解压单文件镜像，自带本工程脚本/语言包/适配层；宿主仍需 `util-linux`、`parted`、`efibootmgr`、`grub*`、`python3-gi`/`gtk3` 等原生工具来操作真实磁盘与固件 |
+| `dist/universal-boot-repair-0.2.0-1-any.pkg.tar.zst` | `sudo pacman -U dist/universal-boot-repair-0.2.0-1-any.pkg.tar.zst` | `bash util-linux parted os-prober grub python-gobject gtk3` |
+| `dist/universal-boot-repair_0.2.0-1_all.deb` | `sudo apt install ./dist/universal-boot-repair_0.2.0-1_all.deb` | `bash util-linux parted os-prober grub-common grub2-common python3-gi gir1.2-gtk-3.0` |
+| `dist/universal-boot-repair-0.2.0-1.fc*.noarch.rpm` | `sudo dnf install ./dist/universal-boot-repair-0.2.0-1.fc*.noarch.rpm` | `bash util-linux parted os-prober grub2-tools python3-gobject gtk3`（推荐 `grub2-efi-x64`、`shim-x64`、`grub2-pc`、`dosfstools`、`gdisk`） |
+| `dist/universal-boot-repair-0.2.0-1-any.tar.zst` | 解压后 `./install.sh` | 按宿主自动调用 `pacman` / `apt-get` / `dnf` |
+| `dist/universal-boot-repair-0.2.0-1-x86_64.AppImage` | `chmod +x` 后直接运行（免安装、免联网、免 FUSE） | 自解压单文件镜像，自带本工程脚本/语言包/适配层；宿主仍需 `util-linux`、`parted`、`efibootmgr`、`grub*`、`python3-gi`/`gtk3` 等原生工具来操作真实磁盘与固件 |
 
 默认 `./build.sh --appimage` 生成**自解压单文件镜像**，不需要 `libfuse.so.2` 也不需要 `appimagetool`，可直接拷到无网络的救援环境运行。若需生成标准 AppImage，用 `./appimage/build-appimage.sh --standard`（把 `appimagetool-x86_64.AppImage` 放到 `appimage/` 或设置 `APPIMAGETOOL`）；标准格式运行时依赖 `libfuse.so.2`（Arch：`fuse2`；Debian/Ubuntu：`libfuse2`；Fedora：`fuse-libs`），缺少该库时可用 `APPIMAGE_EXTRACT_AND_RUN=1` 或 `./appimage/run-appimage.sh [AppImage 路径]` 启动。
 
@@ -191,6 +193,7 @@ docs/USER-GUIDE.md                # 英文用户指南（EFI 设置、手加 GRU
 docs/USER-GUIDE.zh-CN.md          # 简体中文用户指南
 docs/ui-en.png                    # README 中的英文界面截图
 docs/PITFALLS.zh-CN.md          # 本机与测试机踩坑记录
+docs/ESP-CLEANUP.zh-CN.md       # EFI 分区占满时的安全清理方法
 README.md
 ```
 
@@ -209,3 +212,4 @@ README.md
 - [User Guide](USER-GUIDE.md)（英文用户指南）
 - [English README](../README.md)（英文主说明）
 - [本机与测试机踩坑记录](PITFALLS.zh-CN.md)
+- [EFI 分区占满时的安全清理方法](ESP-CLEANUP.zh-CN.md)

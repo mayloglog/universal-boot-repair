@@ -278,7 +278,7 @@ PY
 - **删除必须走「暂存 → 固化」**：UEFI 视图 `stage-delete` 把 `BootXXXX` 写入 `/tmp/boot-repair-bm-$UID.state` 的 `DELETE=` 字段，列表第 5 列输出 `pending_delete(0|1)`，GTK 面板以删除线 +「待删除」显示；`commit` 时先用原生 `efibootmgr -b <编号> -B` 删除 NVRAM 项，再用 `efibootmgr -o` 写入过滤后的 BootOrder，并拒绝删空所有启动项。GRUB 视图 `stage-delete` 把标题以 `\x1f` 分隔写入 `DELETE=`，`list-tsv` 第 3 列输出删除标记；`commit` 先调用 `update-grub` 重建，再从 `EFFECTIVE_TITLES` 中排除已删标题后重排 `grub.cfg`（顶层 `menuentry`/`submenu` 块自然被移除），并把 `set default="N"` / `GRUB_DEFAULT` 修正为剩余项中的索引，删除标题也在 `SAVED_STATE` 中保留以防下次 `update-grub` 复活 os-prober 条目。
 - **禁止按哈希或整目录推断删除（多系统误删事故）**：早期 `efi-disable.sh` 先把 `EFI/<DIR>` 整目录加入删除清单，再用 SHA-256 匹配 `EFI/BOOT/{bootx64,fbx64,mmx64}.efi`。不同 Linux 发行版常共用同一份上游 shim/GRUB 二进制，一旦 `EFI/BOOT/bootx64.efi` 与目标文件哈希相同，就会把另一个系统的通用 fallback 引导连带删掉；若待删项本身指向 `EFI/BOOT/...`，整目录清空更会直接毁掉 Linux 启动。现已改为：只删除 NVRAM Device Path 精确指向的 `.efi` 及其同目录专属配套文件；`EFI/BOOT` 绝不连带扫描；并建立「仍被其它 NVRAM 启动项引用的 ESP 文件」保护集，命中即跳过。
 - **EFI 丢失后的重建**：`efi-rebuild.sh` 支持从 LiveCD/安装 ISO（`--source iso`）或实体机 EFI 目录/备份（`--source efi`）提取引导文件，写入目标 ESP 的 `EFI/<label>/`、安装 `EFI/BOOT/BOOTX64.EFI` 通用引导（原文件先存 `.ubr-bak-*`）、用 `efibootmgr -c` 重建 NVRAM 项；可选 `--root` 在挂载目标 Linux 根分区后 chroot 重装 GRUB。GUI 中底部工具栏「重建 EFI」按钮提供来源类型、来源路径、目标 ESP、启动项名称与可选根目录的对话框。
-- **固件可能自动重建已删除项**：部分主板每次 POST 都会扫描 ESP 中的 `EFI/<厂商>/*.efi` 与 `EFI/BOOT/bootx64.efi` 并重建 NVRAM 启动项，仅 `efibootmgr -B` 会在重启后复活。因此 UEFI 视图存在待删除项时，点击「更新 GRUB/EFI」会弹出备份目录选择对话框（可勾选关闭，仅删 NVRAM）；确认后 `efi-disable.sh` 按 `HD(...,GPT,<PARTUUID>,...)/\EFI\...` 定位 ESP，将对应厂商目录及匹配的 `EFI/BOOT/{bootx64,fbx64,mmx64}.efi` 先复制到用户所选目录的 `universal-boot-repair/efi-disabled/<时间戳>/` 并逐个 SHA-256 校验，全部通过后才从 ESP 删除，最后再执行 `efibootmgr -B`。备份目录必须位于 ESP 之外且空间充足，失败时回滚且不动 ESP 原文件。
+- **固件可能自动重建已删除项**：部分主板每次 POST 都会扫描 ESP 中的 `EFI/<厂商>/*.efi` 与 `EFI/BOOT/bootx64.efi` 并重建 NVRAM 启动项，仅 `efibootmgr -B` 会在重启后复活。因此 UEFI 视图存在待删除项时，点击「更新 GRUB/EFI」会弹出备份目录选择对话框（可勾选关闭，仅删 NVRAM）；确认后 `efi-disable.sh` 按 `HD(...,GPT,<PARTUUID>,...)/\EFI\...` 定位 ESP，将精确指向的 `.efi` 及同目录专属配套文件复制到用户所选目录的 `universal-boot-repair/efi-disabled/<时间戳>/` 并逐个 SHA-256 校验，全部通过后才从 ESP 删除，最后再执行 `efibootmgr -B`。备份目录必须位于 ESP 之外且空间充足，失败时回滚且不动 ESP 原文件。
 - **取消必须清理暂存文件**：「需要点击更新GRUB/EFI才生效，点击取消即可恢复」不仅指删除确认对话框的「取消」，也包括主窗口「取消」、关闭窗口与 Esc。GTK 面板为这三个入口统一调用 `efi-bootmgr.sh discard` 与 `grub-menu.sh discard` 删除暂存状态文件；yad 降级路径在退出码 1 时调用 `_bm_discard`。
 - **其它暂存操作不能覆盖 `DELETE=`**：`stage-move` / `stage-default` / `stage-timeout` 保存状态时必须把当前 `PENDING_DELETE` 一并传回 `_state_save` / `_pending_save`，否则先删后移会把删除标记清掉。
 
@@ -294,3 +294,33 @@ PY
 - **混合后端的隐性成本**：`yad` 7.x/15.x `--field` 语法变化、`!` 分隔符清洗、`FBTN` 命令拼接以及按钮命令硬编码 `--ui yad` 曾导致「查看详细说明」静默失效。主界面已是 PyGObject/GTK3，只要 GUI 能打开就必然具备 `python3-gi + gtk3`，再为辅助弹窗依赖 `yad`/`zenity` 纯属多余的第二种 GUI 依赖。
 - **迁移方案**：新增 `lib/gtk-dialogs.py` 统一提供 info/error/confirm/entry/file/list/efi-browser/entry-edit 弹窗，参数走 argv、结构化行走 stdin（避免 shell 转义与命令行长度问题）；`lib/ui-helper.sh` 做 shell 封装并在无 `DISPLAY`/`python3-gi` 时返回 2 让调用方走终端分支。删除 `partition-ui.sh` 中 `_select_yad`/`_select_zenity` 及约 530 行 yad 专用辅助代码，全部打包脚本补装 `gtk-dialogs.py`，依赖从 `python3-gi + (yad|zenity)` 收敛为 `python3-gi + gtk3`。
 - **兼容与底线**：`--ui yad|zenity` 作为旧别名映射到 `gtk` 不报错；`--ui cli` 与无 GUI 时的终端分支完整保留。`gtk-dialogs.py` 的 `entry-edit` 用 `\x1f` 分隔 4 个字段并把 extra 中的换行转义为字面 `\n`，避免多行 GRUB 菜单语句破坏行协议。
+
+## 九、UEFI 删除防护、EFI 重建与 LiveCD 实战（0.2.0）
+
+### 删除与备份
+
+- **「删除后重启又出现」不是软件失效，而是固件重扫 ESP**：测试机上 `efibootmgr -b 0003 -B` 执行成功，重开软件也看不到该条目，但重启后固件扫描 ESP 的 `EFI/ubuntu/shimx64.efi` 与 `EFI/BOOT/bootx64.efi`（两者 SHA-256 一致）并依据目录名重新注册 `Boot0003* ubuntu`。注意条目名可能来自目录名而非 `BOOTX64.CSV`（CSV 写 `Ubuntu`，固件重建为 `ubuntu`），因此改写 CSV 不可靠。所有 `Boot####` efivar 时间戳同为开机瞬间，可作为「固件整体重建」的判据。
+- **改动 BOOTX64.CSV 不能根治**：CSV 只供部分 EDK2 启动项发现机制读取，清空通常也只是退化为按文件名建条目；真正可靠的做法是让固件扫不到可执行文件。
+- **备份位置由用户选择且必须在 ESP 之外**：同 FAT32 内 `mv` 只改目录项、零额外空间；跨文件系统备份会复制内容，需先 `df` 预检空间。流程必须是「复制到用户所选目录 → 逐个 SHA-256 校验 → 全部通过后才删 ESP 原文件」，任一步失败回滚，ESP 保持不动。Live USB 下 `/var/lib` 重启即丢，所以不硬编码系统盘路径，改为 GTK 目录选择对话框（含「浏览…」文件夹选择器），默认定位到当前用户家目录；取消对话框则整个提交不执行。
+- **切勿按哈希或整目录推断删除（生产事故）**：`efi-disable.sh` 早期版本的两个致命假设——① 按 `EFI/<DIR>` 整目录删除；② 用 SHA-256 猜测 `EFI/BOOT/{bootx64,fbx64,mmx64}.efi`——在「另一台机器」上把正常 Linux EFI 整个删掉，导致开机直进 Windows。多发行版常共用同一份上游 shim/GRUB 二进制，哈希相同即误伤；若目标启动项本身指向 `EFI/BOOT/...` 更会清空该目录。现改为只删 NVRAM Device Path 精确指向的 `.efi` 与同目录专属配套文件，绝不扫描 `EFI/BOOT`，并建立「其它 NVRAM 启动项仍引用的文件」保护集，命中即跳过并提示 `efi_disable_protected`。
+- **NVRAM 删除必须走暂存提交，且跨盘 ESP 不碰本机 NVRAM**：`stage-delete` 仅写 `/tmp/boot-repair-bm-$UID.state`，点击「更新 GRUB/EFI」才调 `efi-bootmgr.sh commit [--backup-dir DIR]` 执行 `efi-disable.sh` + `efibootmgr -B`。在 GRUB 视图编辑另一块盘的 ESP 时跳过本机 NVRAM 提交，避免把 UEFI 视图的待删项误执行；`efi-disable.sh` 在 `efibootmgr -B` 之前执行，失败则中止删除。
+- **PARTUUID 反查不能只认 `blkid -U`**：Device Path 里是 GPT PARTUUID（`HD(...,GPT,<PARTUUID>,...)`），部分环境 `blkid -U` 查不到，需回退 `/dev/disk/by-partuuid/<PARTUUID>` 再 `findmnt` 获取挂载点，必要时只读探测后临时挂载 ESP。
+
+### 开机菜单与隐藏开关
+
+- **「GRUB 有 Windows 项但开机没有选择界面」**：`/etc/default/grub` 里 `GRUB_TIMEOUT_STYLE=hidden` 会把菜单隐藏。新增 `grub-menu.sh current-hidden` 与 `stage-hidden 0|1`，GUI 的 GRUB 视图上方提供「隐藏 GRUB 菜单」开关；设为显示菜单时同时保证 `GRUB_TIMEOUT > 0`，否则超时为 0 仍然一闪而过。
+
+### EFI 重建
+
+- **`lsblk` 分区号列名是 `PARTN`，不是 `PARTNUM`**：`efi-rebuild.sh create_nvram` 写成 `lsblk -no PARTNUM` 会返回空值，在调用 `efibootmgr -c` 前就 `fail`，表现为「安装成功但 UEFI 列表没有新增项」。正确取法：`disk="$(lsblk -no PKNAME "$ESP_DEV" | head -n1)"`、`part="$(lsblk -no PARTN "$ESP_DEV" | head -n1)"`。同时不要让 `efibootmgr` 的错误输出被 `>/dev/null 2>&1` 全吞掉，否则排查只能靠猜。
+- **目录来源分支别忘了初始化 `TMP_WORK`**：`prepare_efi` 仅在 ISO/块设备分支 `mktemp -d`，`--source efi` 直接传目录时会把暂存路径拼成 `/stage`，应先统一 `TMP_WORK="$(mktemp -d)"`。
+- **重建只增不删**：`efi-rebuild.sh` 把来源引导文件复制到目标 ESP 的 `EFI/<label>/`，安装 `EFI/BOOT/BOOTX64.EFI`（原文件先备份 `.ubr-bak-*`），逐个 SHA-256 校验，`efibootmgr -c` 创建 NVRAM 项；可选 `--root` 挂载目标 Linux 根分区后 chroot 重装 GRUB。全流程不删除 ESP 上已有文件，避免二次事故。
+
+### GUI 与 LiveCD 适配
+
+- **对话框标签全空白是 `_kv` 漏导出**：`partition-ui.sh` 负责把三语 `tr` 结果以 NUL 分隔的 `key\0value\0` 传给 `gtk-panel.py`。新增「重建 EFI」对话框时只导出了 `btn_rebuild_efi`，漏掉 15 个 `efi_rebuild_*` 与 2 个 `efi_bm_*` 键，界面标签全部为空。所有 `self.cfg.get(key, default)` 都应给兜底文案，并用脚本定期核对 `cfg.get` 键集 ⊆ `_kv` 键集 ⊆ 三语 `UBR_MSG` 键集。
+- **LiveCD 下默认 ESP 被 U 盘小 FAT 分区抢走**：按「第一个 vfat 分区」挑目标会选到 Ventoy U 盘的 `VTOYEFI`（32M），导致 GRUB 视图读不到 `/dev/nvme0n1p1` 上完好的 `/grub/grub.cfg`。`_default_efi_dev()` 改为优先挂载在 `/boot/efi` 或 PARTLABEL 为 `EFI system partition` 的真实 ESP；并把 `esp_dev` 初始传给面板、调用 `grub-menu.sh` 时显式传 `UBR_ESP_DEV`，读取失败时显示明确错误而不是静默空白。
+- **重建来源应优先 LiveCD / 宿主机 EFI，ISO 垫底**：`efi-rebuild.sh sources` 顺序为 LiveCD/宿主 EFI → 挂载介质 EFI → 本软件备份 → 其它 FAT 分区 → ISO，并去重；GUI 默认来源类型选「实体机 EFI」并自动填入首个候选，另给候选下拉一键切换。各目录 `find` 必须包 `timeout`（实测备份深扫在 exfat/NTFS 挂载上超过 60 秒卡死弹窗，限 1 秒后即时返回）。
+- **Windows 侧追加翻译文案会带入 CRLF**：三语 locale 文件用 Python 追加时若未指定 `newline='\n'`，会写成 `\r\n`，导致 `i18n.sh` 的 `tr()` 解析出带 `\r` 的消息键、按钮文案异常。追加后统一规范为 LF 并 `bash -n lib/locale/*.sh` 检查。
+- **远程桌面运行图形程序要用登录用户**：LiveCD 的 X 会话属于 `liveuser`，以 root 直接启动 AppImage 无法复用其桌面环境与 `XAUTHORITY`；同步文件到 `/home/liveuser/桌面/` 后 `chown liveuser:liveuser` 并由用户在桌面会话启动。
+- **重建 EFI 时误选 ISO 会把 16MB `EFI/linux/BOOTX64.EFI` 塞进 100MB ESP**：叠加重复的 `initramfs-7.3-x86_64.img`（与 `initramfs-linux.img` 哈希相同）后 ESP 直接 100% 占满、`df` 仅剩 2K，后续内核更新或备份都会失败。清理前先按 `efibootmgr -v` 确认 NVRAM 引用、按 `grub.cfg` 的 `linux`/`initrd` 行确认实际使用的内核，再把待删文件复制到 ESP 之外并 SHA-256 校验，最后删除；本次实测释放 26MB（100M 满 → 74M/26M 可用），完整步骤见 [EFI 分区清理方法](ESP-CLEANUP.zh-CN.md)。根治方式是扩容 ESP 至 300MB 以上并让 mkinitcpio preset 不生成重复 initramfs。

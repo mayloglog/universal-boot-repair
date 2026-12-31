@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PKG="universal-boot-repair"
-VER="0.1.0"
-REL="18"
+VER="0.2.0"
+REL="1"
 # Stage on a native Linux filesystem: NTFS/FAT mounts ignore chmod, and
 # dpkg-deb requires the DEBIAN directory to be exactly 0755.
 STAGE_BASE="${TMPDIR:-/tmp}/universal-boot-repair-deb"

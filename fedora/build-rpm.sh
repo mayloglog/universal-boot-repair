@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 PKG="universal-boot-repair"
-VER="0.1.0"
+VER="0.2.0"
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 
