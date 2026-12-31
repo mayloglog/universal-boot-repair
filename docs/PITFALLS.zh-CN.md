@@ -1,17 +1,19 @@
 # 本机与测试机踩坑记录
 
-本文记录 `universal-boot-repair` 开发过程中，**本机（Windows + Git Bash）** 与 **2221（Arch/Manjaro）/ 22（Linux Mint 27，Ubuntu 系）测试机** 上真实遇到的问题、根因与规避方式。所有脚本统一 LF 行尾（见根目录 `.gitattributes`）。
+本文记录 `universal-boot-repair` 开发过程中，**本机（Windows + Git Bash）** 与 **Arch/Manjaro、Linux Mint（Ubuntu 系）、Fedora 测试机** 上真实遇到的问题、根因与规避方式。所有脚本统一 LF 行尾（见根目录 `.gitattributes`）。
+
+> **脱敏约定**：下文示例统一按以下假设书写，请替换成你自己的环境：假设你的 Windows 工程目录为 `<你的工程目录>`（Git Bash 中为 `<你的MSYS工程目录>`），远程挂载路径为 `/mnt/D`（是否为共享文件夹请自行确认），测试机 IP 为 `<测试机IP>`、SSH 端口为 `<SSH端口>`、登录用户为 `<用户名>`、密码为 `<密码>`，图形会话为 `<DISPLAY>`、X cookie 在 `$HOME/.Xauthority`。
 
 ---
 
 ## 一、Windows / Git Bash 本机环境
 
-### 1. `scp` 把 `D:/...` 的冒号解析成 `主机:路径`
+### 1. `scp` 把 Windows 盘符路径（`盘符:/...`）的冒号解析成 `主机:路径`
 
 **现象**：在 Git Bash 执行
 
 ```bash
-scp -P 2221 -r "D:/GitHub/universal-boot-repair" a@192.168.1.100:/mnt/D/
+scp -P <SSH端口> -r "<你的工程目录>" <用户名>@<测试机IP>:/mnt/D/
 ```
 
 失败，尝试连接名为 `D` 的远程主机。
@@ -21,38 +23,40 @@ scp -P 2221 -r "D:/GitHub/universal-boot-repair" a@192.168.1.100:/mnt/D/
 **解决**：改用 MSYS 路径或直接进目录用相对路径，并加 `-O` 强制传统 SCP 协议：
 
 ```bash
-scp -O -P 2221 -r /d/GitHub/universal-boot-repair a@192.168.1.100:~/
+scp -O -P <SSH端口> -r <你的MSYS工程目录> <用户名>@<测试机IP>:~/
 # 或
-cd /d/GitHub && scp -O -P 2221 -r universal-boot-repair a@192.168.1.100:~/
+cd <你的MSYS父目录> && scp -O -P <SSH端口> -r universal-boot-repair <用户名>@<测试机IP>:~/
 ```
 
 ### 2. 中文弯引号 `“ ”` 不是 shell 引号
 
-**现象**：命令里把路径写成 `“D:/GitHub/...”`，报 `No such file or directory`。
+**现象**：命令里把路径写成 `“<你的工程目录>/...”`，报 `No such file or directory`。
 
 **根因**：bash 只认 ASCII 直引号 `"` / `'`；弯引号会作为路径中的真实字符。路径无空格时根本不需要引号。代码/命令里一律使用 ASCII 直引号。
 
 ### 3. `/mnt/D` 的写权限因机器而异
 
-- 2221（Arch）：`/mnt/D` 是 root 挂载的 NTFS，`a` 用户直接写会 `Permission denied` → 先传到 `~/`，再 `sudo cp` 到 `/mnt/D/`。
-- 22（Linux Mint）：`/mnt/D` 是 `drwxrwxrwx`，普通用户可直接写。
+假设你的路径为 `/mnt/D`（虚拟机内挂载目录，未必映射回 Windows 的 D 盘）。不同测试机的挂载权限可能不同：
 
-**经验**：不要假设两机权限一致，先 `ls -ld /mnt/D` 再决定同步策略。
+- Arch/Manjaro 测试机：`/mnt/D` 可能是 root 挂载的 NTFS，`<用户名>` 直接写会 `Permission denied` → 先传到 `~/`，再 `sudo cp` 到 `/mnt/D/`。
+- Linux Mint 测试机：`/mnt/D` 可能是 `drwxrwxrwx`，普通用户可直接写。
+
+**经验**：不要假设不同机器权限一致，先 `ls -ld /mnt/D` 再决定同步策略。
 
 ### 4. 非交互 SSH 密码输入：管道与 PTY 都不可靠
 
-**现象**：`printf '1\n' | ssh ...`、`ssh -tt`、`winpty ssh` 均被 `Permission denied (publickey,password)` 拒绝；但用户交互式输入密码可正常登录。
+**现象**：`printf '<密码>\n' | ssh ...`、`ssh -tt`、`winpty ssh` 均被 `Permission denied (publickey,password)` 拒绝；但用户交互式输入密码可正常登录。
 
 **根因**：`ssh` 从 `/dev/tty` 读密码，不读 stdin；Git Bash 下 `winpty` 的 PTY 传递也不稳定。
 
 **解决**：用 `SSH_ASKPASS` 指向一个临时 `.cmd` 回显密码，并强制启用：
 
 ```bash
-printf '@echo off\r\necho 1\r\n' > /tmp/ubr_askpass.cmd
+printf '@echo off\r\necho <密码>\r\n' > /tmp/ubr_askpass.cmd
 export SSH_ASKPASS="$(cygpath -w /tmp/ubr_askpass.cmd)"
 export SSH_ASKPASS_REQUIRE=force DISPLAY=:0
-ssh -p 2221 a@192.168.1.100 '...'
-scp -O -P 2221 ...
+ssh -p <SSH端口> <用户名>@<测试机IP> '...'
+scp -O -P <SSH端口> ...
 ```
 
 用完务必 `rm -f /tmp/ubr_askpass.cmd`（含明文密码，不要提交、不要留在仓库里）。
@@ -75,13 +79,13 @@ git config http.version HTTP/1.1
 
 ---
 
-## 二、yad 图形界面（2221 / 22 实测）
+## 二、yad 图形界面（测试机实测）
 
 ### 7. yad 15+ 修改了 `--field` 语法，旧写法全部退化成字面标签
 
 **现象**：截图里红框项目直接显示 `:CB:`、`:BTN:` 字样，下拉框和按钮都没渲染。
 
-**根因**：2221 上的 yad 15.0-2 起，`--field` 由旧版
+**根因**：Arch/Manjaro 测试机上的 yad 15.0-2 起，`--field` 由旧版
 
 ```bash
 --field="标签:CB:默认值!选项1!选项2"
@@ -102,7 +106,7 @@ git config http.version HTTP/1.1
 
 ### 8. 不能靠主版本号判断 yad 语法
 
-**现象**：Ubuntu 22 端口提供 `yad 7.2`，若仅按 `major >= 15` 判断会误走旧语法。
+**现象**：Linux Mint 测试机提供 `yad 7.2`，若仅按 `major >= 15` 判断会误走旧语法。
 
 **根因**：yad 上游版本从 0.50 跳到 7.x，再到 15.x；新语法在 7.x 已引入。
 
@@ -126,7 +130,7 @@ git config http.version HTTP/1.1
 
 ### 11. 扫描状态文件按 UID 区分
 
-**现象**：`ui-dialogs.sh --scan` 写 `/tmp/boot-repair-scan-1000.state`，而提权后的主程序按 `/tmp/boot-repair-scan-0.state` 读取，扫描结果丢失。
+**现象**：`ui-dialogs.sh --scan` 写 `/tmp/boot-repair-scan-<普通用户UID>.state`，而提权后的主程序按 `/tmp/boot-repair-scan-0.state` 读取，扫描结果丢失。
 
 **根因**：主程序通过 `sudo`/`pkexec` 提权后以 root（UID 0）启动 yad，按钮命令同样以 root 运行；手动用普通用户直接跑 helper 测试时会写到另一个文件。
 
@@ -154,7 +158,7 @@ git config http.version HTTP/1.1
 
 ### 14. SSH 会话没有 `LANG`，界面语言回退成英文
 
-**现象**：2221 桌面是中文，但 SSH 里运行 `boot-repair` 显示英文。
+**现象**：测试机桌面是中文，但 SSH 里运行 `boot-repair` 显示英文。
 
 **根因**：非登录 SSH 会话的 `LANG` 常为空；`i18n.sh` 按 `BOOT_REPAIR_LANG > LANGUAGE > LC_ALL > LC_MESSAGES > LANG > locale` 识别，全空则回退 `en`。
 
@@ -220,10 +224,10 @@ git config http.version HTTP/1.1
 
 ### 22. 用 Gdk 截取远程 X11 屏幕核对 GUI
 
-2221 / 22 的图形会话没有 `scrot`/`import`，但 `python3-gi` 可用：
+部分测试机的图形会话没有 `scrot`/`import`，但 `python3-gi` 可用（假设你的路径为 `/tmp/ubr_form.png`）：
 
 ```bash
-export DISPLAY=:10 XAUTHORITY=/home/a/.Xauthority
+export DISPLAY=<DISPLAY> XAUTHORITY="$HOME/.Xauthority"
 python3 - <<'PY'
 import gi
 gi.require_version("Gdk", "3.0")
@@ -236,19 +240,19 @@ pix.savev("/tmp/ubr_form.png", "png", [], [])
 PY
 ```
 
-再用 `scp -O -P <port> a@192.168.1.100:/tmp/ubr_form.png /tmp/` 取回本地查看。22 端口的图形会话 `DISPLAY=:10.0`（`X10` 属于 `a`），2221 是 `DISPLAY=:0`。
+再用 `scp -O -P <SSH端口> <用户名>@<测试机IP>:/tmp/ubr_form.png /tmp/` 取回本地查看。图形会话编号因机器而异，X cookie 属于登录用户 `<用户名>`，请以实际 `DISPLAY` 与 `XAUTHORITY` 为准。
 
-- **从程序菜单启动后窗口一闪而过（pkexec 丢失 XAUTHORITY）**：22 端口 Mint 27 点击 .desktop 后 `journalctl` 显示 `pkexec` 已成功执行 `/usr/bin/env BOOT_REPAIR_LANG=zh_CN DISPLAY=:10.0 DBUS_SESSION_BUS_ADDRESS=... /usr/bin/boot-repair`，但 root 下 `yad` 报 `Authorization required, but no authorization protocol specified` 并立刻退出。原因是图形会话的 `XAUTHORITY` 为空，X cookie 在 `/home/a/.Xauthority`（0600）；`pkexec` 把 HOME 重置为 `/root`，root 找不到 cookie 就无法打开 `:10.0`。修复：提权前若 `XAUTHORITY` 为空但 `$HOME/.Xauthority` 存在，显式把它加入 `ELEV_ENV`（通过 `env` 命令行参数传递，不受 pkexec 环境白名单清理影响）。修复后 root 实测 `yad --info` 与完整表单均正常弹出。排查命令：`echo 1 | sudo -S -p "" env DISPLAY=:10.0 XAUTHORITY=/home/a/.Xauthority DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus timeout 5 yad --info --text=TEST`（退出码 124 表示窗口正常等待）。
-- **Fedora 45（2223 端口）适配现场核查**：`grub2-tools` 提供 `/usr/bin/grub2-install` 与 `/usr/bin/grub2-mkconfig`，菜单在 `/boot/grub2/grub.cfg`（0600，普通用户 `ls` 看不到，需 sudo）；`/etc/grub2.cfg` 与 `/etc/grub2-efi.cfg` 都是指向 `../boot/grub2/grub.cfg` 的软链。内核 `vmlinuz-7.3.11-300.fc45.x86_64`，initramfs `initramfs-7.3.11-300.fc45.x86_64.img`（dracut 命名，不是 Debian 的 `initrd.img-*`）。ESP 挂 `/boot/efi`（vfat），`/boot/efi/EFI/fedora/` 下有 `shimx64.efi`、`grubx64.efi`、`mmx64.efi` 与 159 字节的 `grub.cfg` stub；`/boot/efi/EFI/BOOT/BOOTX64.EFI` 与 `shimx64.efi` 同为 1036008 字节。Fedora 34+ 官方不建议 UEFI 下运行 `grub2-install`（会覆盖预签名二进制），因此适配器优先复制已签名 shim/grubx64.efi 到 `EFI/BOOT/`。2223 初始 `ssh` 报 `Connection closed by ... port 2223`（socket 连通但无 SSH banner），原因是虚拟机内 `sshd` 尚未启动；启动后 banner 为 `SSH-2.0-OpenSSH_10.6`，用户 `a`（wheel 组）密码 `1` 可登录。
+- **从程序菜单启动后窗口一闪而过（pkexec 丢失 XAUTHORITY）**：Linux Mint 测试机点击 .desktop 后 `journalctl` 显示 `pkexec` 已成功执行 `/usr/bin/env BOOT_REPAIR_LANG=zh_CN DISPLAY=<DISPLAY> DBUS_SESSION_BUS_ADDRESS=... /usr/bin/boot-repair`，但 root 下 `yad` 报 `Authorization required, but no authorization protocol specified` 并立刻退出。原因是图形会话的 `XAUTHORITY` 为空，X cookie 在 `/home/<用户名>/.Xauthority`（0600）；`pkexec` 把 HOME 重置为 `/root`，root 找不到 cookie 就无法打开图形会话。修复：提权前若 `XAUTHORITY` 为空但 `$HOME/.Xauthority` 存在，显式把它加入 `ELEV_ENV`（通过 `env` 命令行参数传递，不受 pkexec 环境白名单清理影响）。修复后 root 实测 `yad --info` 与完整表单均正常弹出。排查命令：`echo <密码> | sudo -S -p "" env DISPLAY=<DISPLAY> XAUTHORITY=/home/<用户名>/.Xauthority DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<UID>/bus timeout 5 yad --info --text=TEST`（退出码 124 表示窗口正常等待）。
+- **Fedora 45 测试机适配现场核查**：`grub2-tools` 提供 `/usr/bin/grub2-install` 与 `/usr/bin/grub2-mkconfig`，菜单在 `/boot/grub2/grub.cfg`（0600，普通用户 `ls` 看不到，需 sudo）；`/etc/grub2.cfg` 与 `/etc/grub2-efi.cfg` 都是指向 `../boot/grub2/grub.cfg` 的软链。内核 `vmlinuz-7.3.11-300.fc45.x86_64`，initramfs `initramfs-7.3.11-300.fc45.x86_64.img`（dracut 命名，不是 Debian 的 `initrd.img-*`）。ESP 挂 `/boot/efi`（vfat），`/boot/efi/EFI/fedora/` 下有 `shimx64.efi`、`grubx64.efi`、`mmx64.efi` 与 159 字节的 `grub.cfg` stub；`/boot/efi/EFI/BOOT/BOOTX64.EFI` 与 `shimx64.efi` 同为 1036008 字节。Fedora 34+ 官方不建议 UEFI 下运行 `grub2-install`（会覆盖预签名二进制），因此适配器优先复制已签名 shim/grubx64.efi 到 `EFI/BOOT/`。测试机初始 `ssh` 报 `Connection closed by ... port <SSH端口>`（socket 连通但无 SSH banner），原因是虚拟机内 `sshd` 尚未启动；启动后 banner 为 `SSH-2.0-OpenSSH_10.6`，用户 `<用户名>`（wheel 组）密码 `<密码>` 可登录。
 
 - **RPM `%prep` 报 `cd: universal-boot-repair-0.1.0: No such file or directory`**：`%setup -q` 默认会进入顶层目录 `%{name}-%{version}`，而 `fedora/build-rpm.sh` 原先直接 `tar -czf ... .` 打包，tar 内只有 `./...` 没有顶层目录。修复：先在临时 `BUILD/${PKG}-${VER}` 目录暂存源码，再 `tar -czf ... -C "$WORK/BUILD" "${PKG}-${VER}"`。
-- **Fedora Cinnamon 提权后 yad 打不开 `:0`（xhost localuser 授权）**：Fedora 45 的 X 会话没有 `/home/a/.Xauthority`（`xauth list` 报文件不存在），`xhost` 输出仅 `SI:localuser:a`，所以 22 端口那套 `XAUTHORITY` 透传在 Fedora 上无效，root 下 `yad` 仍报 `Authorization required, but no authorization protocol specified`。修复：提权前（普通用户上下文）若 `DISPLAY` 非空且 `xhost` 存在，检查并按需执行 `xhost +SI:localuser:root`，然后再 `pkexec`/`sudo`。实测执行后 `wmctrl -l` 出现「通用启动修复器 · 分区选择与修复」窗口，截图确认中文表单完整；截图工具为 `import -window root`（Fedora 自带 ImageMagick），超时需包一层 `timeout` 避免阻塞。
+- **Fedora Cinnamon 提权后 yad 打不开图形会话（xhost localuser 授权）**：Fedora 45 的 X 会话没有 `/home/<用户名>/.Xauthority`（`xauth list` 报文件不存在），`xhost` 输出仅 `SI:localuser:<用户名>`，所以前述 `XAUTHORITY` 透传在 Fedora 上无效，root 下 `yad` 仍报 `Authorization required, but no authorization protocol specified`。修复：提权前（普通用户上下文）若 `DISPLAY` 非空且 `xhost` 存在，检查并按需执行 `xhost +SI:localuser:root`，然后再 `pkexec`/`sudo`。实测执行后 `wmctrl -l` 出现「通用启动修复器 · 分区选择与修复」窗口，截图确认中文表单完整；截图工具为 `import -window root`（Fedora 自带 ImageMagick），超时需包一层 `timeout` 避免阻塞。
 
 ## 三、自绘 GTK3 面板（红框位置 UEFI/GRUB 切换）
 
-- **yad `--plug` 左栏内无法放置按钮（改自绘 GTK3 面板）**：22 端口 `yad 7.2` 下 `--paned`/`--plug` 的左栏 `--list` 插件不渲染 `--button` 或内嵌 `--notebook`，因此无法把「UEFI / GRUB」切换放在左栏顶部红框位置。查阅本地 `yad/src/paned.c` 可知主窗口用 `GtkSocket` + SysV 共享内存（`get_tabs(options.common_data.key, TRUE)`，由 `_YAD_PLUG_KEY` 关联左右 plug 的 XID）吞入子进程窗口，左栏内控件完全由 plug 自身绘制，yad 不会给 plug 追加按钮。解决：新增 `lib/gtk-panel.py`（PyGObject / GTK3）自绘整个主窗口，左栏顶部直接放 UEFI/GRUB 切换按钮，底部左侧放缩小后的 BOOTICE 工具栏，右侧保留修复表单；无 `python3-gi` 时自动降级原 `yad --paned` 表单。
+- **yad `--plug` 左栏内无法放置按钮（改自绘 GTK3 面板）**：Linux Mint 测试机 `yad 7.2` 下 `--paned`/`--plug` 的左栏 `--list` 插件不渲染 `--button` 或内嵌 `--notebook`，因此无法把「UEFI / GRUB」切换放在左栏顶部红框位置。查阅本地 `yad/src/paned.c` 可知主窗口用 `GtkSocket` + SysV 共享内存（`get_tabs(options.common_data.key, TRUE)`，由 `_YAD_PLUG_KEY` 关联左右 plug 的 XID）吞入子进程窗口，左栏内控件完全由 plug 自身绘制，yad 不会给 plug 追加按钮。解决：新增 `lib/gtk-panel.py`（PyGObject / GTK3）自绘整个主窗口，左栏顶部直接放 UEFI/GRUB 切换按钮，底部左侧放缩小后的 BOOTICE 工具栏，右侧保留修复表单；无 `python3-gi` 时自动降级原 `yad --paned` 表单。
 - **PyGObject GTK3 实测踩坑**：
-  1. 必须先 `gi.require_version("Gdk", "3.0")` 再导入 `Gdk`，否则 Ubuntu 22 上报 `Requiring namespace 'Gdk' version '3.0', but '4.0' is already loaded`；
+  1. 必须先 `gi.require_version("Gdk", "3.0")` 再导入 `Gdk`，否则 Ubuntu 22.04 上报 `Requiring namespace 'Gdk' version '3.0', but '4.0' is already loaded`；
   2. `Gtk.Window` 调整初始尺寸方法是 `set_default_size()`，不是 `default_size()`；
   3. `Gtk.ToggleButton` 隐藏单选圆点是属性 `set_property("draw-indicator", False)`，没有 `set_draw_indicator()` 方法；
   4. 语言包里的 `efi_bm_ok` / `efi_bm_commit_ok` 等消息含字面 `\\n`，读取配置时统一把 `\\n` 还原为真实换行，否则弹窗显示字面反斜杠 n；
