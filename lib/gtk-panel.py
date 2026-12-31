@@ -791,6 +791,92 @@ class BootRepairPanel(Gtk.Window):
             return
         self._run_stage(self.cfg.get("bm_timeout", ""), script_name, "stage-timeout", ans)
 
+    def _default_backup_dir(self):
+        user = os.environ.get("SUDO_USER", "")
+        if user and user != "root":
+            home = os.path.expanduser("~" + user)
+            if os.path.isdir(home):
+                return home
+        for cand in ("/home", "/mnt", "/media", "/var/lib"):
+            if os.path.isdir(cand):
+                return cand
+        return "/"
+
+    def _choose_backup_dir(self, entry):
+        dlg = Gtk.FileChooserDialog(
+            title=self.cfg.get("bm_disable_esp_dir", ""), transient_for=self,
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        )
+        dlg.add_buttons(
+            self.cfg.get("btn_cancel", "Cancel"), Gtk.ResponseType.CANCEL,
+            self.cfg.get("btn_ok", "OK"), Gtk.ResponseType.OK,
+        )
+        cur = entry.get_text().strip()
+        if os.path.isdir(cur):
+            dlg.set_current_folder(cur)
+        else:
+            dlg.set_current_folder(self._default_backup_dir())
+        resp = dlg.run()
+        path = dlg.get_filename() or ""
+        dlg.destroy()
+        if resp == Gtk.ResponseType.OK and path:
+            entry.set_text(path)
+
+    def _ask_disable_esp(self):
+        """Ask whether to back up and remove ESP boot files along with NVRAM deletion.
+
+        Returns (proceed, backup_dir). backup_dir is empty when the user opts
+        for NVRAM-only deletion.
+        """
+        dlg = Gtk.Dialog(
+            title=self.cfg.get("bm_disable_esp_title", ""), transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+        )
+        dlg.add_buttons(
+            self.cfg.get("btn_cancel", "Cancel"), Gtk.ResponseType.CANCEL,
+            self.cfg.get("btn_ok", "OK"), Gtk.ResponseType.OK,
+        )
+        content = dlg.get_content_area()
+        content.set_spacing(8)
+        content.set_margin_start(14)
+        content.set_margin_end(14)
+        content.set_margin_top(12)
+        content.set_margin_bottom(12)
+
+        prompt = Gtk.Label(label=self.cfg.get("bm_disable_esp_prompt", ""))
+        prompt.set_line_wrap(True)
+        prompt.set_xalign(0.0)
+        content.pack_start(prompt, False, False, 0)
+
+        chk = Gtk.CheckButton(label=self.cfg.get("bm_disable_esp_check", ""))
+        chk.set_active(True)
+        content.pack_start(chk, False, False, 0)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row.pack_start(Gtk.Label(label=self.cfg.get("bm_disable_esp_dir", "")),
+                       False, False, 0)
+        entry = Gtk.Entry(text=self._default_backup_dir())
+        entry.set_hexpand(True)
+        row.pack_start(entry, True, True, 0)
+        browse = Gtk.Button(label=self.cfg.get("bm_disable_esp_browse", ""))
+        browse.connect("clicked", lambda _b: self._choose_backup_dir(entry))
+        row.pack_start(browse, False, False, 0)
+        content.pack_start(row, False, False, 0)
+        chk.connect("toggled", lambda c: row.set_sensitive(c.get_active()))
+        dlg.show_all()
+        resp = dlg.run()
+        enabled = chk.get_active()
+        backup_dir = entry.get_text().strip()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            return False, ""
+        if enabled and (not backup_dir or not os.path.isdir(backup_dir)
+                        or not os.access(backup_dir, os.W_OK)):
+            self._message(self.cfg.get("bm_disable_esp_title", ""),
+                          self.cfg.get("bm_disable_esp_need_dir", ""))
+            return False, ""
+        return True, (backup_dir if enabled else "")
+
     def _on_bm_commit(self, _btn):
         efi = os.path.join(self.lib_dir, "efi-bootmgr.sh")
         grub = os.path.join(self.lib_dir, "grub-menu.sh")
@@ -799,7 +885,20 @@ class BootRepairPanel(Gtk.Window):
         # While editing another disk's ESP in GRUB view, never commit staged
         # local NVRAM changes left over from the UEFI view.
         if self.left_mode == "uefi" or not self.esp_dev:
-            rc, out = run_cmd([efi, "commit"])
+            rc_p, pending = run_cmd([efi, "pending"])
+            has_delete = rc_p == 0 and any(
+                line.startswith("DELETE=") and len(line) > len("DELETE=")
+                for line in pending.splitlines()
+            )
+            backup_dir = ""
+            if has_delete:
+                proceed, backup_dir = self._ask_disable_esp()
+                if not proceed:
+                    return
+            cmd = [efi, "commit"]
+            if backup_dir:
+                cmd += ["--backup-dir", backup_dir]
+            rc, out = run_cmd(cmd)
             if rc != 0:
                 self._message(self.cfg.get("bm_commit_title", ""),
                               self.cfg.get("bm_commit_fail", "") % out)

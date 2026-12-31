@@ -170,6 +170,7 @@ lib/ui-dialogs.sh                 # "Scan other systems" / "View details" / EFI 
 lib/efi-scan.sh                   # Read-only EFI partition boot-entry scanner
 lib/backup-restore.sh             # Portable GRUB/EFI backup & restore (tar.gz + native efibootmgr)
 lib/efi-bootmgr.sh                # Native efibootmgr staged order/default/delete/timeout + commit
+lib/efi-disable.sh                # Back up and remove ESP boot loaders for deleted entries
 lib/grub-menu.sh                  # GRUB menu lister, entry detail/editing, staged order/default/timeout and commit
 lib/esp-target.sh                 # EFI partition picker and cross-disk GRUB config resolver
 lib/esp-entry-edit.sh             # GRUB menuentry detail editor (GTK3 / CLI)

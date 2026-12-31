@@ -17,7 +17,7 @@
 #   efi-bootmgr.sh stage-timeout <seconds>
 #   efi-bootmgr.sh stage-delete <BootXXXX>   (toggle: delete / restore)
 #   efi-bootmgr.sh pending
-#   efi-bootmgr.sh commit
+#   efi-bootmgr.sh commit [--backup-dir DIR]
 #   efi-bootmgr.sh discard
 #   efi-bootmgr.sh move <BootXXXX> <-1|1>
 #   efi-bootmgr.sh default <BootXXXX>
@@ -369,6 +369,7 @@ cmd_discard() {
 }
 
 cmd_commit() {
+    local disable_backup_dir="${1:-}"
     require_efi
     _pending_load
     local out=""
@@ -380,6 +381,17 @@ cmd_commit() {
     fi
     final_order=("${ORDER[@]}")
     [[ -n "$PENDING_DELETE" ]] && IFS=',' read -r -a del <<< "$PENDING_DELETE"
+    if (( ${#del[@]} > 0 )) && [[ -n "$disable_backup_dir" ]]; then
+        local -a disable_args=("--backup-dir" "$disable_backup_dir")
+        local num
+        for num in "${del[@]}"; do
+            disable_args+=("--bootnum" "$num")
+        done
+        local disable_out
+        disable_out="$("$_LIB_DIR/efi-disable.sh" "${disable_args[@]}" 2>&1)" || \
+            fail "$(trf efi_bm_disable_esp_failed "$disable_out")"
+        out+="$disable_out"$'\n'
+    fi
     if (( ${#del[@]} > 0 )); then
         local num
         for num in "${del[@]}"; do
@@ -437,7 +449,13 @@ case "${1:-}" in
     stage-timeout) cmd_stage_timeout "${2:-}" ;;
     stage-delete)  cmd_stage_delete "${2:-}" ;;
     pending)       cmd_pending ;;
-    commit)        cmd_commit ;;
+    commit)
+        if [[ "${2:-}" == "--backup-dir" ]]; then
+            cmd_commit "${3:-}"
+        else
+            cmd_commit ""
+        fi
+        ;;
     discard)       cmd_discard ;;
     move)          cmd_move "${2:-}" "${3:-}" ;;
     default)       cmd_default "${2:-}" ;;
