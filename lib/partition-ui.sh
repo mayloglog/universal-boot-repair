@@ -366,6 +366,7 @@ _select_gtk() {
     _kv btn_add "$(tr btn_add)"
     _kv btn_backup "$(tr btn_backup)"
     _kv btn_restore "$(tr btn_restore)"
+    _kv btn_rebuild_efi "$(tr btn_rebuild_efi)"
     _kv backup_title "$(tr backup_title)"
     _kv backup_default_name "$(tr backup_default_name)"
     _kv backup_ok "$(tr backup_ok)"

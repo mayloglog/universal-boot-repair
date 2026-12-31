@@ -171,6 +171,7 @@ lib/efi-scan.sh                 # 只读 EFI 分区启动项扫描器
 lib/backup-restore.sh           # GRUB/EFI 便携备份与恢复（tar.gz + 原生 efibootmgr）
 lib/efi-bootmgr.sh              # 原生 efibootmgr 顺序/默认/删除/超时暂存与固化
 lib/efi-disable.sh              # 删除启动项时备份并禁用 EFI 分区中的对应引导文件
+lib/efi-rebuild.sh              # 从 ISO 或实体机 EFI 目录重建丢失的 EFI 引导与 NVRAM 启动项
 lib/grub-menu.sh                # GRUB 菜单读取、启动项详情与编辑、顺序/默认/超时暂存与固化
 lib/esp-target.sh               # EFI 分区候选枚举与跨盘 GRUB 配置解析
 lib/esp-entry-edit.sh           # GRUB 启动项详情与编辑（GTK3 / 终端）

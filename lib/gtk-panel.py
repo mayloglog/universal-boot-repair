@@ -647,7 +647,8 @@ class BootRepairPanel(Gtk.Window):
         bar.pack_start(spacer, True, True, 0)
 
         for key, width, handler in (("btn_backup", 130, self._on_backup),
-                                    ("btn_restore", 130, self._on_restore)):
+                                    ("btn_restore", 130, self._on_restore),
+                                    ("btn_rebuild_efi", 110, self._on_rebuild_efi)):
             btn = Gtk.Button(label=self.cfg.get(key, ""))
             btn.set_size_request(width, 28)
             btn.get_style_context().add_class("ubr-compact")
@@ -991,6 +992,136 @@ class BootRepairPanel(Gtk.Window):
             self.cfg.get("backup_restore_ok", "%s") % "" if rc2 == 0 else
             self.cfg.get("backup_restore_failed", "%s") % path)
         self._message(self.cfg.get("backup_restore_title", ""), text)
+        self._load_left(self.left_mode)
+
+    # ---------- rebuild lost EFI ----------
+    def _browse_rebuild_source(self, entry, is_iso):
+        title_key = "efi_rebuild_browse_iso" if is_iso else "efi_rebuild_browse_dir"
+        dlg = Gtk.FileChooserDialog(
+            title=self.cfg.get(title_key, ""), transient_for=self,
+            action=Gtk.FileChooserAction.OPEN if is_iso
+            else Gtk.FileChooserAction.SELECT_FOLDER,
+        )
+        dlg.add_buttons(
+            self.cfg.get("btn_cancel", "Cancel"), Gtk.ResponseType.CANCEL,
+            self.cfg.get("btn_ok", "OK"), Gtk.ResponseType.OK,
+        )
+        cur = entry.get_text().strip()
+        if is_iso:
+            filt = Gtk.FileFilter()
+            filt.set_name("ISO (*.iso)")
+            filt.add_pattern("*.iso")
+            dlg.add_filter(filt)
+            if os.path.isfile(cur):
+                dlg.set_filename(cur)
+        elif os.path.isdir(cur):
+            dlg.set_current_folder(cur)
+        if not dlg.get_filename() and not dlg.get_current_folder():
+            dlg.set_current_folder(self._default_backup_dir())
+        resp = dlg.run()
+        path = dlg.get_filename() or ""
+        dlg.destroy()
+        if resp == Gtk.ResponseType.OK and path:
+            entry.set_text(path)
+
+    def _on_rebuild_efi(self, _btn):
+        dlg = Gtk.Dialog(
+            title=self.cfg.get("efi_rebuild_title", ""), transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+        )
+        dlg.add_buttons(
+            self.cfg.get("btn_cancel", "Cancel"), Gtk.ResponseType.CANCEL,
+            self.cfg.get("btn_ok", "OK"), Gtk.ResponseType.OK,
+        )
+        content = dlg.get_content_area()
+        content.set_spacing(8)
+        content.set_margin_start(14)
+        content.set_margin_end(14)
+        content.set_margin_top(12)
+        content.set_margin_bottom(12)
+
+        def add_row(label_text, widget):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            row.pack_start(Gtk.Label(label=label_text), False, False, 0)
+            row.pack_start(widget, True, True, 0)
+            content.pack_start(row, False, False, 0)
+            return row
+
+        src_combo = Gtk.ComboBoxText()
+        src_combo.append("iso", self.cfg.get("efi_rebuild_source_iso", "ISO"))
+        src_combo.append("efi", self.cfg.get("efi_rebuild_source_efi", "EFI"))
+        src_combo.set_active(0)
+        add_row(self.cfg.get("efi_rebuild_source_type", ""), src_combo)
+
+        src_entry = Gtk.Entry()
+        browse = Gtk.Button(label=self.cfg.get("efi_rebuild_browse_iso", ""))
+        src_row = add_row(self.cfg.get("efi_rebuild_source_path", ""), src_entry)
+        src_row.pack_start(browse, False, False, 0)
+        browse.connect("clicked", lambda _b: self._browse_rebuild_source(
+            src_entry, src_combo.get_active_id() == "iso"))
+        src_combo.connect("changed", lambda _c: browse.set_label(
+            self.cfg.get("efi_rebuild_browse_iso" if src_combo.get_active_id() == "iso"
+                         else "efi_rebuild_browse_dir", "")))
+
+        esp_combo = Gtk.ComboBoxText()
+        idx = -1
+        count = 0
+        for i, dev in enumerate(self.esp_devices):
+            if dev == "-":
+                continue
+            label = (self.esp_labels[i] if i < len(self.esp_labels) else dev)
+            esp_combo.append(dev, label)
+            if dev == self.esp_dev:
+                idx = count
+            count += 1
+        if idx >= 0:
+            esp_combo.set_active(idx)
+        elif count > 0:
+            esp_combo.set_active(0)
+        add_row(self.cfg.get("efi_rebuild_esp_dev", ""), esp_combo)
+
+        label_entry = Gtk.Entry(text="linux")
+        add_row(self.cfg.get("efi_rebuild_label", ""), label_entry)
+
+        root_entry = Gtk.Entry()
+        add_row(self.cfg.get("efi_rebuild_root", ""), root_entry)
+
+        nvram_chk = Gtk.CheckButton(
+            label=self.cfg.get("efi_rebuild_opt_nvram", ""), active=True)
+        removable_chk = Gtk.CheckButton(
+            label=self.cfg.get("efi_rebuild_opt_removable", ""), active=True)
+        content.pack_start(nvram_chk, False, False, 0)
+        content.pack_start(removable_chk, False, False, 0)
+
+        dlg.show_all()
+        resp = dlg.run()
+        src_type = src_combo.get_active_id() or "iso"
+        src_path = src_entry.get_text().strip()
+        esp_dev = esp_combo.get_active_id() or ""
+        label = label_entry.get_text().strip() or "linux"
+        root = root_entry.get_text().strip()
+        want_nvram = nvram_chk.get_active()
+        want_removable = removable_chk.get_active()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            return
+        if not src_path or not esp_dev:
+            self._message(self.cfg.get("efi_rebuild_title", ""),
+                          self.cfg.get("efi_rebuild_need_fields", ""))
+            return
+        cmd = [os.path.join(self.lib_dir, "efi-rebuild.sh"), "rebuild",
+               "--esp-dev", esp_dev, "--source", src_type,
+               "--source-path", src_path, "--label", label]
+        if root:
+            cmd += ["--root", root]
+        if not want_nvram:
+            cmd.append("--no-nvram")
+        if not want_removable:
+            cmd.append("--no-removable")
+        rc, out = run_cmd(cmd, env=self.esp_env())
+        title = self.cfg.get("efi_rebuild_ok_title" if rc == 0
+                             else "efi_rebuild_fail_title", "")
+        self._message(title, out)
         self._load_left(self.left_mode)
 
     # ---------- exit ----------
