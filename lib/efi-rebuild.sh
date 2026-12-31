@@ -203,6 +203,7 @@ prepare_iso() {
 
 prepare_efi() {
     local path="$1" src_dir="" ld=""
+    [[ -n "$TMP_WORK" ]] || TMP_WORK="$(mktemp -d)"
     if [[ -f "$path" ]]; then
         src_dir="$(dirname "$path")"
     elif [[ -d "$path" ]]; then
@@ -260,7 +261,7 @@ create_nvram() {
     command -v efibootmgr >/dev/null 2>&1 || { out "$(tr efi_bm_no_tool)"; return 0; }
     [[ -d /sys/firmware/efi ]] || { out "$(tr efi_bm_not_efi)"; return 0; }
     disk="$(lsblk -no PKNAME "$ESP_DEV" 2>/dev/null | head -n1 || true)"
-    part="$(lsblk -no PARTNUM "$ESP_DEV" 2>/dev/null | head -n1 || true)"
+    part="$(lsblk -no PARTN "$ESP_DEV" 2>/dev/null | head -n1 || true)"
     [[ -n "$disk" && -n "$part" ]] || fail "$(trf efi_rebuild_bad_esp "$ESP_DEV")"
     local efi_path="\\EFI\\${LABEL}\\${loader}"
     while IFS= read -r pair; do
@@ -273,9 +274,10 @@ create_nvram() {
         out "$(trf efi_rebuild_nvram_exists "$existing")"
         return 0
     fi
-    rc=0
-    efibootmgr -c -d "/dev/$disk" -p "$part" -L "$LABEL" -l "$efi_path" >/dev/null 2>&1 || rc=1
-    (( rc == 0 )) || fail "$(tr efi_rebuild_nvram_failed)"
+    local err=""
+    if ! err="$(efibootmgr -c -d "/dev/$disk" -p "$part" -L "$LABEL" -l "$efi_path" 2>&1)"; then
+        fail "$(tr efi_rebuild_nvram_failed)${err:+：$err}"
+    fi
     out "$(trf efi_rebuild_nvram_ok "$LABEL" "$efi_path")"
 }
 
