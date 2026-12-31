@@ -13,6 +13,8 @@
 #   grub-menu.sh list                       # plain titles (compatible)
 #   grub-menu.sh list-tsv                   # title \t default(0|1) \t pending_delete(0|1)
 #   grub-menu.sh current-timeout            # current GRUB_TIMEOUT
+#   grub-menu.sh current-hidden             # current menu visibility (0|1)
+#   grub-menu.sh stage-hidden <0|1>         # stage hide/show GRUB menu
 #   grub-menu.sh stage-move <title> <-1|1>
 #   grub-menu.sh stage-default <title>
 #   grub-menu.sh stage-timeout <seconds>
@@ -64,10 +66,12 @@ PENDING_ORDER=""
 PENDING_DEFAULT=""
 PENDING_TIMEOUT=""
 PENDING_DELETE=""
+PENDING_HIDDEN=""
 SAVED_ORDER=""
 SAVED_DEFAULT=""
 SAVED_TIMEOUT=""
 SAVED_DELETE=""
+SAVED_HIDDEN=""
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
@@ -173,8 +177,8 @@ load_cfg_blocks() {
 _state_load() {
     local file="$1" prefix="$2" k v
     case "$prefix" in
-        PENDING) PENDING_ORDER=""; PENDING_DEFAULT=""; PENDING_TIMEOUT=""; PENDING_DELETE="" ;;
-        SAVED)   SAVED_ORDER=""; SAVED_DEFAULT=""; SAVED_TIMEOUT=""; SAVED_DELETE="" ;;
+        PENDING) PENDING_ORDER=""; PENDING_DEFAULT=""; PENDING_TIMEOUT=""; PENDING_DELETE=""; PENDING_HIDDEN="" ;;
+        SAVED)   SAVED_ORDER=""; SAVED_DEFAULT=""; SAVED_TIMEOUT=""; SAVED_DELETE=""; SAVED_HIDDEN="" ;;
     esac
     [[ -f "$file" ]] || return 0
     while IFS='=' read -r k v; do
@@ -187,17 +191,20 @@ _state_load() {
                 if [[ "$prefix" == PENDING ]]; then PENDING_TIMEOUT="$v"; else SAVED_TIMEOUT="$v"; fi ;;
             DELETE)
                 if [[ "$prefix" == PENDING ]]; then PENDING_DELETE="$v"; else SAVED_DELETE="$v"; fi ;;
+            HIDDEN)
+                if [[ "$prefix" == PENDING ]]; then PENDING_HIDDEN="$v"; else SAVED_HIDDEN="$v"; fi ;;
         esac
     done < "$file"
 }
 
 _state_save() {
-    local file="$1" order="$2" def="$3" timeout="$4" delete="${5:-}"
+    local file="$1" order="$2" def="$3" timeout="$4" delete="${5:-}" hidden="${6:-}"
     {
         [[ -n "$order" ]]   && printf 'ORDER=%s\n' "$order"
         [[ -n "$def" ]]     && printf 'DEFAULT=%s\n' "$def"
         [[ -n "$timeout" ]] && printf 'TIMEOUT=%s\n' "$timeout"
         [[ -n "$delete" ]]  && printf 'DELETE=%s\n' "$delete"
+        [[ -n "$hidden" ]]  && printf 'HIDDEN=%s\n' "$hidden"
     } > "$file"
     return 0
 }
@@ -281,6 +288,28 @@ _current_timeout() {
     printf '0'
 }
 
+# Current GRUB menu visibility: 1 = hidden, 0 = shown.
+_current_hidden() {
+    local val=""
+    if [[ -n "$GRUB_DEFAULTS" && -f "$GRUB_DEFAULTS" ]]; then
+        val="$(sed -n 's/^[[:space:]]*GRUB_TIMEOUT_STYLE=//p' "$GRUB_DEFAULTS" \
+              | tail -1 | command tr -d '"\047 ')"
+        if [[ -n "$val" ]]; then
+            [[ "$val" == hidden ]] && { printf '1'; return 0; }
+            printf '0'; return 0
+        fi
+        # Legacy Ubuntu configuration without GRUB_TIMEOUT_STYLE.
+        val="$(grep -E '^[[:space:]]*GRUB_HIDDEN_TIMEOUT=[1-9]' "$GRUB_DEFAULTS" || true)"
+        [[ -n "$val" ]] && { printf '1'; return 0; }
+    fi
+    if [[ -n "$GRUB_CFG" && -f "$GRUB_CFG" ]]; then
+        val="$(grep -E '^[[:space:]]*set timeout_style=' "$GRUB_CFG" \
+              | tail -1 | sed -n 's/.*set timeout_style=//p' | command tr -d '"\047 ' || true)"
+        [[ "$val" == hidden ]] && { printf '1'; return 0; }
+    fi
+    printf '0'
+}
+
 _effective_lists() {
     load_cfg_blocks
     _state_load "$SAVED_STATE" SAVED
@@ -351,10 +380,32 @@ cmd_current_timeout() {
     printf '%s\n' "${PENDING_TIMEOUT:-${SAVED_TIMEOUT:-$(_current_timeout)}}"
 }
 
+cmd_current_hidden() {
+    load_cfg_blocks
+    _state_load "$STATE_FILE" PENDING
+    _state_load "$SAVED_STATE" SAVED
+    printf '%s\n' "${PENDING_HIDDEN:-${SAVED_HIDDEN:-$(_current_hidden)}}"
+}
+
 cmd_pending() {
     _state_load "$STATE_FILE" PENDING
-    printf 'ORDER=%s\nDEFAULT=%s\nTIMEOUT=%s\nDELETE=%s\n' \
-        "$PENDING_ORDER" "$PENDING_DEFAULT" "$PENDING_TIMEOUT" "$PENDING_DELETE"
+    printf 'ORDER=%s\nDEFAULT=%s\nTIMEOUT=%s\nDELETE=%s\nHIDDEN=%s\n' \
+        "$PENDING_ORDER" "$PENDING_DEFAULT" "$PENDING_TIMEOUT" \
+        "$PENDING_DELETE" "$PENDING_HIDDEN"
+}
+
+cmd_stage_hidden() {
+    local val="${1:-}"
+    [[ "$val" == 0 || "$val" == 1 ]] || fail "$(trf efi_bm_bad_timeout "$val")"
+    _state_load "$STATE_FILE" PENDING
+    PENDING_HIDDEN="$val"
+    _state_save "$STATE_FILE" "$PENDING_ORDER" "$PENDING_DEFAULT" \
+        "$PENDING_TIMEOUT" "$PENDING_DELETE" "$PENDING_HIDDEN"
+    if [[ "$val" == 1 ]]; then
+        printf '%s\n' "$(tr efi_bm_staged_hidden_on)"
+    else
+        printf '%s\n' "$(tr efi_bm_staged_hidden_off)"
+    fi
 }
 
 cmd_stage_delete() {
@@ -381,7 +432,7 @@ cmd_stage_delete() {
     if (( restoring )); then
         PENDING_DELETE="$(_join_titles "${kept[@]}")"
         _state_save "$STATE_FILE" "$PENDING_ORDER" "$PENDING_DEFAULT" \
-            "$PENDING_TIMEOUT" "$PENDING_DELETE"
+            "$PENDING_TIMEOUT" "$PENDING_DELETE" "$PENDING_HIDDEN"
         printf '%s\n' "$(trf efi_bm_restored "$title")"
     else
         if [[ -z "$PENDING_ORDER" ]]; then
@@ -390,7 +441,7 @@ cmd_stage_delete() {
         kept+=("$title")
         PENDING_DELETE="$(_join_titles "${kept[@]}")"
         _state_save "$STATE_FILE" "$PENDING_ORDER" "$PENDING_DEFAULT" \
-            "$PENDING_TIMEOUT" "$PENDING_DELETE"
+            "$PENDING_TIMEOUT" "$PENDING_DELETE" "$PENDING_HIDDEN"
         printf '%s\n' "$(trf efi_bm_staged_delete "$title")"
     fi
 }
@@ -430,7 +481,7 @@ cmd_stage_move() {
     mapfile -t final <<< "$out"
     PENDING_ORDER="$(_join_titles "${final[@]}")"
     _state_save "$STATE_FILE" "$PENDING_ORDER" "$PENDING_DEFAULT" \
-        "$PENDING_TIMEOUT" "$PENDING_DELETE"
+        "$PENDING_TIMEOUT" "$PENDING_DELETE" "$PENDING_HIDDEN"
     local joined
     joined="$(IFS=,; printf '%s' "${final[*]}")"
     printf '%s\n' "$(trf efi_bm_staged_order "$joined")"
@@ -445,7 +496,7 @@ cmd_stage_default() {
     (( found )) || fail "$(trf efi_bm_not_in_order "$title")"
     PENDING_DEFAULT="$title"
     _state_save "$STATE_FILE" "$PENDING_ORDER" "$PENDING_DEFAULT" \
-        "$PENDING_TIMEOUT" "$PENDING_DELETE"
+        "$PENDING_TIMEOUT" "$PENDING_DELETE" "$PENDING_HIDDEN"
     printf '%s\n' "$(trf efi_bm_staged_default "$title")"
 }
 
@@ -456,17 +507,17 @@ cmd_stage_timeout() {
     _state_load "$STATE_FILE" PENDING
     PENDING_TIMEOUT="$sec"
     _state_save "$STATE_FILE" "$PENDING_ORDER" "$PENDING_DEFAULT" \
-        "$PENDING_TIMEOUT" "$PENDING_DELETE"
+        "$PENDING_TIMEOUT" "$PENDING_DELETE" "$PENDING_HIDDEN"
     printf '%s\n' "$(trf efi_bm_staged_timeout "$sec")"
 }
 
-# Update GRUB_DEFAULT / GRUB_TIMEOUT in /etc/default/grub.
+# Update GRUB_DEFAULT / GRUB_TIMEOUT / GRUB_TIMEOUT_STYLE in /etc/default/grub.
 update_grub_defaults() {
-    local def_idx="$1" timeout="$2" tmp
+    local def_idx="$1" timeout="$2" hidden="${3:-}" tmp
     [[ -f "$GRUB_DEFAULTS" ]] || return 0
     cp -p "$GRUB_DEFAULTS" "$GRUB_DEFAULTS.ubr-bak" 2>/dev/null || true
     tmp="$(mktemp "${GRUB_DEFAULTS}.ubr.XXXXXX")"
-    awk -v d="$def_idx" -v t="$timeout" '
+    awk -v d="$def_idx" -v t="$timeout" -v h="$hidden" '
         /^[[:space:]]*GRUB_DEFAULT=/ {
             if (d != "") print "GRUB_DEFAULT=" d; else print
             next
@@ -475,10 +526,50 @@ update_grub_defaults() {
             if (t != "") print "GRUB_TIMEOUT=" t; else print
             next
         }
+        /^[[:space:]]*GRUB_TIMEOUT_STYLE=/ {
+            style_seen = 1
+            if (h == "1") print "GRUB_TIMEOUT_STYLE=hidden"
+            else if (h == "0") print "GRUB_TIMEOUT_STYLE=menu"
+            else print
+            next
+        }
+        /^[[:space:]]*GRUB_HIDDEN_TIMEOUT=/ {
+            if (h == "0") print "#" $0
+            else print
+            next
+        }
         { print }
+        END {
+            if (h != "" && !style_seen)
+                print "GRUB_TIMEOUT_STYLE=" (h == "1" ? "hidden" : "menu")
+        }
     ' "$GRUB_DEFAULTS" > "$tmp"
     cat "$tmp" > "$GRUB_DEFAULTS"
     rm -f "$tmp"
+}
+
+# Set `set timeout_style=...` directly in grub.cfg (external ESP without
+# access to the target system's /etc/default/grub).
+_set_cfg_timeout_style() {
+    local val="$1" style tmp
+    [[ -n "$GRUB_CFG" && -f "$GRUB_CFG" ]] || return 0
+    style="menu"; [[ "$val" == 1 ]] && style="hidden"
+    cp -p "$GRUB_CFG" "$GRUB_CFG.ubr-bak" 2>/dev/null || true
+    tmp="$(mktemp "${GRUB_CFG}.ubr.XXXXXX")"
+    awk -v s="$style" '
+        /^[[:space:]]*set timeout_style=/ {
+            if (!done) { print "  set timeout_style=" s; done = 1 } else print
+            next
+        }
+        /^[[:space:]]*set timeout=[0-9]+[[:space:]]*$/ && !done {
+            print "  set timeout_style=" s
+            done = 1
+        }
+        { print }
+        END { if (!done) print "  set timeout_style=" s }
+    ' "$GRUB_CFG" > "$tmp"
+    chmod --reference="$GRUB_CFG" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+    mv -f "$tmp" "$GRUB_CFG"
 }
 
 # Reorder top-level menu blocks in grub.cfg according to EFFECTIVE_TITLES and
@@ -610,13 +701,28 @@ cmd_commit() {
     local order="${PENDING_ORDER:-${SAVED_ORDER:-}}"
     local def="${PENDING_DEFAULT:-${SAVED_DEFAULT:-}}"
     local timeout="${PENDING_TIMEOUT:-${SAVED_TIMEOUT:-}}"
+    local hidden="${PENDING_HIDDEN:-}"
     local del
     del="$(_combine_units "$SAVED_DELETE" "$PENDING_DELETE")"
     local out=""
 
-    if [[ -n "$order" || -n "$def" || -n "$timeout" || -n "$del" ]]; then
+    if [[ -n "$order" || -n "$def" || -n "$timeout" || -n "$del" || -n "$hidden" ]]; then
         load_cfg_blocks
         local cur_def="${def:-$(_current_default_title)}"
+        # Showing the menu with a 0-second timeout would still hide it.
+        if [[ "$hidden" == 0 && -z "$timeout" && "$(_current_timeout)" == 0 ]]; then
+            timeout=5
+        fi
+        if [[ -n "$hidden" ]]; then
+            if [[ -n "$GRUB_DEFAULTS" && -f "$GRUB_DEFAULTS" ]]; then
+                update_grub_defaults "" "" "$hidden"
+            fi
+            if [[ "$hidden" == 1 ]]; then
+                out+="$(tr efi_bm_committed_hidden_hide)"$'\n'
+            else
+                out+="$(tr efi_bm_committed_hidden_show)"$'\n'
+            fi
+        fi
         if [[ -n "$timeout" ]]; then
             if [[ -n "$GRUB_DEFAULTS" && -f "$GRUB_DEFAULTS" ]]; then
                 update_grub_defaults "" "$timeout"
@@ -666,6 +772,9 @@ cmd_commit() {
             done
         fi
         apply_order_to_cfg "$cur_def"
+        if [[ -n "$hidden" && -z "$GRUB_DEFAULTS" ]]; then
+            _set_cfg_timeout_style "$hidden"
+        fi
         local joined
         joined="$(IFS=,; printf '%s' "${EFFECTIVE_TITLES[*]}")"
         out+="$(trf efi_bm_committed_order "$joined")"$'\n'
@@ -849,6 +958,8 @@ case "${1:-}" in
     list)            cmd_list ;;
     list-tsv)        cmd_list_tsv ;;
     current-timeout) cmd_current_timeout ;;
+    current-hidden)  cmd_current_hidden ;;
+    stage-hidden)    cmd_stage_hidden "${2:-}" ;;
     stage-move)      cmd_stage_move "${2:-}" "${3:-}" ;;
     stage-default)   cmd_stage_default "${2:-}" ;;
     stage-timeout)   cmd_stage_timeout "${2:-}" ;;

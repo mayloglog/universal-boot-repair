@@ -337,6 +337,8 @@ _select_gtk() {
     _kv bm_delete_prompt "$(tr efi_bm_delete_prompt)"
     _kv bm_deleted_tag "$(tr efi_bm_deleted_tag)"
     _kv bm_timeout "$(tr efi_bm_timeout)"
+    _kv bm_hide_menu "$(tr efi_bm_hide_menu)"
+    _kv bm_local_nvram_pending "$(tr efi_bm_local_nvram_pending)"
     _kv bm_update_grub "$(tr efi_bm_update_grub)"
     _kv bm_default_tag "$(tr efi_bm_default_tag)"
     _kv bm_only_uefi "$(tr efi_bm_only_uefi)"

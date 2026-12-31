@@ -86,6 +86,7 @@ class BootRepairPanel(Gtk.Window):
         self.boot_ids = []
         self.grub_titles = []
         self.esp_dev = ""
+        self._hidden_inhibit = False
         self.esp_devices = get_list(cfg, "esp_devices")
         self.esp_labels = get_list(cfg, "esp_labels")
         self.set_default_size(1220, 720)
@@ -173,6 +174,21 @@ class BootRepairPanel(Gtk.Window):
         self.esp_label.set_line_wrap(True)
         box.pack_start(self.esp_label, False, False, 0)
 
+        # GRUB-only visibility switch (shown / hide boot menu).
+        hidden_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        hidden_row.set_margin_start(8)
+        hidden_row.set_margin_end(8)
+        hidden_row.set_margin_bottom(4)
+        self.hidden_label = Gtk.Label(label=self.cfg.get("bm_hide_menu", "Hide GRUB menu"))
+        self.hidden_label.set_xalign(0.0)
+        self.hidden_switch = Gtk.Switch()
+        self.hidden_switch.set_active(False)
+        self.hidden_switch.connect("state-set", self._on_hidden_toggled)
+        hidden_row.pack_start(self.hidden_label, False, False, 0)
+        hidden_row.pack_end(self.hidden_switch, False, False, 0)
+        box.pack_start(hidden_row, False, False, 0)
+        self.hidden_row = hidden_row
+
         self.store = Gtk.ListStore(str, bool)
         self.tree = Gtk.TreeView(model=self.store)
         self.tree.set_headers_visible(False)
@@ -210,6 +226,16 @@ class BootRepairPanel(Gtk.Window):
         self.grub_titles = []
         self._set_tab_active(mode)
         env = self.esp_env()
+        self.hidden_row.set_visible(mode == "grub")
+        if mode == "grub":
+            script = os.path.join(self.lib_dir, "grub-menu.sh")
+            if os.path.exists(script):
+                rc, out = run_cmd([script, "current-hidden"], env=env)
+                self._hidden_inhibit = True
+                try:
+                    self.hidden_switch.set_active(rc == 0 and out.strip() == "1")
+                finally:
+                    self._hidden_inhibit = False
         entries = []
         del_tag = " · " + self.cfg.get("bm_deleted_tag", "")
         if mode == "uefi":
@@ -640,6 +666,13 @@ class BootRepairPanel(Gtk.Window):
             bar.pack_start(btn, False, False, 0)
         return bar
 
+    def _on_hidden_toggled(self, _switch, state):
+        if self._hidden_inhibit:
+            return False
+        self._run_stage(self.cfg.get("bm_hide_menu", ""),
+                        "grub-menu.sh", "stage-hidden", "1" if state else "0")
+        return False
+
     # ---------- native UEFI / GRUB actions ----------
     def _message(self, title, text):
         dlg = Gtk.MessageDialog(
@@ -762,6 +795,7 @@ class BootRepairPanel(Gtk.Window):
         efi = os.path.join(self.lib_dir, "efi-bootmgr.sh")
         grub = os.path.join(self.lib_dir, "grub-menu.sh")
         out = ""
+        nvram_note = ""
         # While editing another disk's ESP in GRUB view, never commit staged
         # local NVRAM changes left over from the UEFI view.
         if self.left_mode == "uefi" or not self.esp_dev:
@@ -770,12 +804,20 @@ class BootRepairPanel(Gtk.Window):
                 self._message(self.cfg.get("bm_commit_title", ""),
                               self.cfg.get("bm_commit_fail", "") % out)
                 return
+        else:
+            rc_p, pending = run_cmd([efi, "pending"])
+            if rc_p == 0 and any(
+                line.strip().split("=", 1)[-1]
+                for line in pending.splitlines()
+                if line.startswith(("ORDER=", "TIMEOUT=", "DELETE="))
+            ):
+                nvram_note = self.cfg.get("bm_local_nvram_pending", "")
         rc2, out2 = run_cmd([grub, "commit"], env=self.esp_env())
         if rc2 != 0:
             self._message(self.cfg.get("bm_commit_title", ""),
                           self.cfg.get("bm_commit_fail", "") % out2)
             return
-        summary = "\n".join(x for x in (out.strip(), out2.strip()) if x)
+        summary = "\n".join(x for x in (out.strip(), out2.strip(), nvram_note) if x)
         self._message(self.cfg.get("bm_commit_title", ""),
                       self.cfg.get("bm_commit_ok", "") % summary)
         self._load_left(self.left_mode)
