@@ -387,6 +387,7 @@ _select_gtk() {
     _kv efi_rebuild_source_iso "$(tr efi_rebuild_source_iso)"
     _kv efi_rebuild_source_efi "$(tr efi_rebuild_source_efi)"
     _kv efi_rebuild_source_path "$(tr efi_rebuild_source_path)"
+    _kv efi_rebuild_candidates "$(tr efi_rebuild_candidates)"
     _kv efi_rebuild_browse_iso "$(tr efi_rebuild_browse_iso)"
     _kv efi_rebuild_browse_dir "$(tr efi_rebuild_browse_dir)"
     _kv efi_rebuild_esp_dev "$(tr efi_rebuild_esp_dev)"

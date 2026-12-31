@@ -60,33 +60,36 @@ trap cleanup EXIT
 # ---------- source discovery ----------
 
 cmd_sources() {
-    local f d dev mnt cand found=0
-    # ISO images on common mount points / user directories (shallow scan).
-    while IFS= read -r -d '' f; do
-        out "$(printf 'iso\t%s\tISO: %s' "$f" "${f##*/}")"
+    local f d dev mnt cand found=0 label
+    local -A seen=()
+
+    has_efi() {
+        find "$1" -maxdepth 3 -type f -iname '*.efi' -print -quit 2>/dev/null | grep -q .
+    }
+    emit_efi() {
+        local path="$1" desc="$2"
+        [[ -n "${seen[$path]:-}" ]] && return 0
+        seen["$path"]=1
+        out "$(printf 'efi\t%s\t%s' "$path" "$desc")"
         found=1
-    done < <(find /media /mnt /run/media /home /opt /tmp \
-        -maxdepth 4 -type f -iname '*.iso' -print0 2>/dev/null | head -z -n 30 || true)
+    }
 
-    # Existing EFI directories on mounted filesystems.
-    for cand in /boot/EFI /boot/efi/EFI /efi/EFI; do
+    # 1) LiveCD / running system EFI trees (highest priority default source).
+    for cand in /run/archiso/bootmnt/EFI /boot/efi/EFI /boot/EFI /efi/EFI; do
         [[ -d "$cand" ]] || continue
-        if find "$cand" -maxdepth 3 -type f -iname '*.efi' -print -quit 2>/dev/null | grep -q .; then
-            out "$(printf 'efi\t%s\tEFI: %s' "$cand" "$cand")"
-            found=1
-        fi
+        has_efi "$cand" && emit_efi "$cand" "EFI: $cand (current system / LiveCD)"
     done
-
-    # EFI trees inside universal-boot-repair backups.
     while IFS= read -r -d '' d; do
-        if find "$d" -maxdepth 3 -type f -iname '*.efi' -print -quit 2>/dev/null | grep -q .; then
-            out "$(printf 'efi\t%s\tBackup EFI: %s' "$d" "$d")"
-            found=1
-        fi
-    done < <(find /media /mnt /run/media /home /var /opt \
-        -maxdepth 7 -type d -path '*/universal-boot-repair/efi-disabled/*' -print0 2>/dev/null | head -z -n 20 || true)
+        has_efi "$d" && emit_efi "$d" "EFI: $d (mounted media)"
+    done < <(timeout 5 find /run/media /media /mnt -maxdepth 3 -type d -iname 'EFI' -print0 2>/dev/null | head -z -n 30 || true)
 
-    # EFI on unmounted FAT partitions (mount read-only temporarily).
+    # 2) EFI trees inside universal-boot-repair backups (bounded scan).
+    while IFS= read -r -d '' d; do
+        has_efi "$d" && emit_efi "$d" "Backup EFI: $d"
+    done < <(timeout 1 find /media /mnt /run/media /home /var /opt \
+        -maxdepth 6 -type d -path '*/universal-boot-repair/efi-disabled/*' -print0 2>/dev/null | head -z -n 20 || true)
+
+    # 3) EFI on other mounted or unmounted FAT partitions.
     if command -v blkid >/dev/null 2>&1; then
         while IFS= read -r dev; do
             [[ -n "$dev" ]] || continue
@@ -94,17 +97,13 @@ cmd_sources() {
             if [[ -n "$mnt" ]]; then
                 cand="$mnt/EFI"
                 [[ -d "$cand" ]] || continue
-                if find "$cand" -maxdepth 3 -type f -iname '*.efi' -print -quit 2>/dev/null | grep -q .; then
-                    out "$(printf 'efi\t%s\tEFI on %s (%s)' "$cand" "$dev" "$mnt")"
-                    found=1
-                fi
+                has_efi "$cand" && emit_efi "$cand" "EFI on $dev ($mnt)"
             else
                 TMP_WORK="$(mktemp -d)"
                 if mount -o ro "$dev" "$TMP_WORK" >/dev/null 2>&1; then
                     if find "$TMP_WORK/EFI" -maxdepth 3 -type f -iname '*.efi' -print -quit 2>/dev/null | grep -q .; then
                         # User can pass the device to --source-path; we list it directly.
-                        out "$(printf 'efi\t%s\tEFI partition %s (not mounted)' "$dev" "$dev")"
-                        found=1
+                        emit_efi "$dev" "EFI partition $dev (not mounted)"
                     fi
                     umount "$TMP_WORK" >/dev/null 2>&1 || true
                 fi
@@ -112,6 +111,14 @@ cmd_sources() {
             fi
         done < <(blkid -t TYPE=vfat -o device 2>/dev/null | sort -u || true)
     fi
+
+    # 4) ISO images last: the user picks these explicitly when no usable EFI exists.
+    while IFS= read -r -d '' f; do
+        out "$(printf 'iso\t%s\tISO: %s' "$f" "${f##*/}")"
+        found=1
+    done < <(timeout 5 find /media /mnt /run/media /home /opt /tmp \
+        -maxdepth 4 -type f -iname '*.iso' -print0 2>/dev/null | head -z -n 30 || true)
+
     (( found )) || out "$(tr efi_rebuild_no_sources)"
 }
 

@@ -1063,21 +1063,63 @@ class BootRepairPanel(Gtk.Window):
             content.pack_start(row, False, False, 0)
             return row
 
+        # Detected sources: LiveCD / host EFI first, user-selected ISO last.
+        candidates = []
+        rc, out = run_cmd([os.path.join(self.lib_dir, "efi-rebuild.sh"), "sources"])
+        if rc == 0 and out:
+            for line in out.splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 2 and parts[0] in ("efi", "iso"):
+                    candidates.append((parts[0], parts[1],
+                                       parts[2] if len(parts) > 2 else parts[1]))
+        default_efi = next((p for t, p, _ in candidates if t == "efi"), "")
+        default_iso = next((p for t, p, _ in candidates if t == "iso"), "")
+
         src_combo = Gtk.ComboBoxText()
         src_combo.append("iso", self.cfg.get("efi_rebuild_source_iso", "LiveCD / installation ISO image"))
         src_combo.append("efi", self.cfg.get("efi_rebuild_source_efi", "EFI directory on a real machine / backup"))
-        src_combo.set_active(0)
+        src_combo.set_active(1 if default_efi else 0)
         add_row(self.cfg.get("efi_rebuild_source_type", "EFI source"), src_combo)
 
-        src_entry = Gtk.Entry()
-        browse = Gtk.Button(label=self.cfg.get("efi_rebuild_browse_iso", "Select ISO"))
+        src_entry = Gtk.Entry(text=default_efi or default_iso)
+        browse = Gtk.Button(label=self.cfg.get(
+            "efi_rebuild_browse_iso" if src_combo.get_active_id() == "iso"
+            else "efi_rebuild_browse_dir", "Browse..."))
         src_row = add_row(self.cfg.get("efi_rebuild_source_path", "Source path"), src_entry)
         src_row.pack_start(browse, False, False, 0)
         browse.connect("clicked", lambda _b: self._browse_rebuild_source(
             src_entry, src_combo.get_active_id() == "iso"))
-        src_combo.connect("changed", lambda _c: browse.set_label(
-            self.cfg.get("efi_rebuild_browse_iso" if src_combo.get_active_id() == "iso"
-                         else "efi_rebuild_browse_dir", "Browse...")))
+
+        cand_combo = Gtk.ComboBoxText()
+        cand_label = self.cfg.get("efi_rebuild_candidates", "Detected EFI sources")
+        cand_combo.append("", cand_label)
+        cand_map = {}
+        for i, (t, p, desc) in enumerate(candidates, 1):
+            cand_combo.append(p, "%s: %s" % (t.upper(), desc))
+            cand_map[p] = t
+        if default_efi:
+            cand_combo.set_active(list(cand_map).index(default_efi) + 1)
+        elif default_iso:
+            cand_combo.set_active(list(cand_map).index(default_iso) + 1)
+        add_row(cand_label, cand_combo)
+
+        def _on_candidate(_c):
+            path = cand_combo.get_active_id() or ""
+            kind = cand_map.get(path)
+            if kind:
+                src_entry.set_text(path)
+                src_combo.set_active(0 if kind == "iso" else 1)
+
+        def _on_source_type(_c):
+            is_iso = src_combo.get_active_id() == "iso"
+            browse.set_label(self.cfg.get(
+                "efi_rebuild_browse_iso" if is_iso else "efi_rebuild_browse_dir", "Browse..."))
+            cur = src_entry.get_text().strip()
+            if cand_map.get(cur) != ("iso" if is_iso else "efi"):
+                src_entry.set_text(default_iso if is_iso else default_efi)
+
+        cand_combo.connect("changed", _on_candidate)
+        src_combo.connect("changed", _on_source_type)
 
         esp_combo = Gtk.ComboBoxText()
         idx = -1
