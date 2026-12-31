@@ -85,7 +85,7 @@ class BootRepairPanel(Gtk.Window):
         self.rc = 1
         self.boot_ids = []
         self.grub_titles = []
-        self.esp_dev = ""
+        self.esp_dev = cfg.get("esp_dev", "")
         self._hidden_inhibit = False
         self.esp_devices = get_list(cfg, "esp_devices")
         self.esp_labels = get_list(cfg, "esp_labels")
@@ -108,6 +108,8 @@ class BootRepairPanel(Gtk.Window):
         root.pack_end(self._build_bottom(), False, False, 0)
         self.show_all()
         self._load_left(self.left_mode)
+        if self.esp_dev:
+            self.esp_label.set_text(self.cfg.get("efi_pick_current", "") % self.esp_dev)
 
     def _install_css(self):
         css = b"""
@@ -263,7 +265,11 @@ class BootRepairPanel(Gtk.Window):
             tag = self.cfg.get("grub_entry_tag", "GRUB")
             if os.path.exists(script):
                 rc, out = run_cmd([script, "list-tsv"], env=env)
-                if rc == 0 and out:
+                if rc != 0 or not out.strip():
+                    hint = (out.strip().splitlines()[0] if out.strip()
+                            else self.cfg.get("grub_no_cfg", "No grub.cfg found"))
+                    entries = [("! " + hint, False)]
+                else:
                     for line in out.splitlines():
                         parts = line.split("\t")
                         if len(parts) < 2 or not parts[0].strip():

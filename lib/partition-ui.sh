@@ -111,6 +111,29 @@ _efi_target_dev() {
     [[ -b "$dev" ]] && printf '%s' "$dev"
 }
 
+# Pick the ESP most likely to hold the system boot loader: mounted /boot/efi,
+# GPT "EFI system partition" label, then the first FAT candidate.
+_default_efi_dev() {
+    local dev="" ft partlabel i
+    dev="$(_efi_target_dev)"
+    [[ -n "$dev" ]] && { printf '%s' "$dev"; return 0; }
+    for ((i = 0; i < ${#PART_DEVICES[@]}; i++)); do
+        ft="$(lsblk -n -o FSTYPE "${PART_DEVICES[$i]}" 2>/dev/null || true)"
+        case "$ft" in
+            vfat|fat*|msdos)
+                partlabel="$(lsblk -n -o PARTLABEL "${PART_DEVICES[$i]}" 2>/dev/null || true)"
+                if [[ "${PART_LABELS[$i]}" == *"(mounted: /boot/efi)"* || \
+                      "${PART_LABELS[$i]}" == *"[ESP"* || \
+                      "$partlabel" == *"EFI system"* || "$partlabel" == *"EFI System"* ]]; then
+                    printf '%s' "${PART_DEVICES[$i]}"
+                    return 0
+                fi
+                [[ -n "$dev" ]] || dev="${PART_DEVICES[$i]}" ;;
+        esac
+    done
+    printf '%s' "$dev"
+}
+
 # Build a read-only BOOTICE-style boot entry list for the left pane.
 # LEFT_MODE=uefi: native UEFI firmware entries in effective BootOrder order;
 # LEFT_MODE=grub: GRUB menuentry titles from the host grub.cfg.
@@ -125,20 +148,7 @@ _build_efi_pane() {
     LEFT_PANE_ARGS=()
     LEFT_PANE_SUMMARY=""
     left_pane_init_done=0
-    efi_dev="$(_efi_target_dev)"
-    if [[ -z "$efi_dev" ]]; then
-        for ((i = 0; i < ${#PART_DEVICES[@]}; i++)); do
-            ft="$(lsblk -n -o FSTYPE "${PART_DEVICES[$i]}" 2>/dev/null || true)"
-            case "$ft" in
-                vfat|fat*|msdos)
-                    if [[ "${PART_LABELS[$i]}" == *"(mounted: /boot/efi)"* || "${PART_LABELS[$i]}" == *"[ESP"* ]]; then
-                        efi_dev="${PART_DEVICES[$i]}"
-                        break
-                    fi
-                    [[ -n "$efi_dev" ]] || efi_dev="${PART_DEVICES[$i]}" ;;
-            esac
-        done
-    fi
+    efi_dev="$(_default_efi_dev)"
     if [[ -n "$efi_dev" ]] && "$_UI_LIB_DIR/efi-scan.sh" "$efi_dev" "$tmp/entries.tsv" "$tmp/part.txt" 2>/dev/null; then
         local -A PI=()
         while IFS='=' read -r k v; do
@@ -309,6 +319,8 @@ _select_gtk() {
     done < <("$_UI_LIB_DIR/esp-target.sh" list 2>/dev/null)
     _kv esp_devices "$(_unit_join "${esp_devs[@]}")"
     _kv esp_labels "$(_unit_join "${esp_labels[@]}")"
+    _kv esp_dev "$(_default_efi_dev)"
+    _kv grub_no_cfg "$(tr efi_grub_no_cfg)"
     _kv btn_pick_esp "$(tr btn_pick_esp)"
     _kv efi_pick_title "$(tr efi_pick_title)"
     _kv efi_pick_prompt "$(tr efi_pick_prompt)"
